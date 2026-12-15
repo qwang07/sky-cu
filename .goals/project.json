@@ -54,13 +54,13 @@
         },
         {
           "n": 5,
-          "mark": "~",
+          "mark": "x",
           "title": "D4 MCP Server、CLI 与 esbuild 单文件打包（GPT Sol）",
           "acceptance": "esbuild 打包产出单文件 dist/sky-cu.mjs；使用打包后真实入口完成 MCP stdio 握手、工具调用、取消与异常退出测试（stdout 零杂散日志）；sky-cu mcp/status/doctor/release/policy/stop 全部冒烟通过。"
         },
         {
           "n": 6,
-          "mark": " ",
+          "mark": "~",
           "title": "D5 真机端到端验收与 10 项故障注入（Gemini 4 Neon）",
           "acceptance": "在 Codex 沙箱外对安全测试应用（计算器/TextEdit，绝不碰企业微信）跑全套 build/单测与 10 项真机故障注入场景，逐项记录实测证据与未验证项，且未修改现有 codex-cu-bridge 配置。"
         }
@@ -68,10 +68,10 @@
     }
   ],
   "run": {
-    "id": "456e3edf-dd26-41c6-92d1-28980572d23d",
+    "id": "e6e5510b-2a96-45ce-8a2d-71005352d247",
     "owner": "278dc5eb-1ac0-4dc1-9c25-ad4931620183",
     "goal": 1,
-    "task": 5,
+    "task": 6,
     "status": "running",
     "updates": {},
     "receipts": [
@@ -106,9 +106,17 @@
         "summary": "D3 完成：落地快照失效管理、10 个固定参数化原子工具（无任意 JS、内存截图零落盘、只读不拉起应用）以及双 Socket 隔离的全局串行多客户端守护进程，并通过独立审查与 122/122 真实 Socket 集成测试。",
         "evidence": "基于 D2 commit 5327d2a 由 GPT Astra 实现并经 verifier 独立只读审查（挖出首次/截图后 inspect_app 丢 AX 树 P0、无定位 scroll 暗调 getScreenshot P1 及 2 项 P2）→ Astra 全部修补并补齐回归单测 → verifier 复审 0 P0/P1 通过；总指挥逐文件核读 src/tools/{snapshots,atomic}.mjs、src/{daemon,daemon-client}.mjs，沙箱外真实 Unix Socket 实测 npm test 122/122 全通过（0 fail，7.95s）。",
         "finishedAt": "2026-12-15T09:11:21.299Z"
+      },
+      {
+        "goal": 1,
+        "task": 5,
+        "runId": "456e3edf-dd26-41c6-92d1-28980572d23d",
+        "summary": "D4 完成：落地 MCP Stdio Server（10 原子工具、原生 image block、零 stdout 污染、stop 后自动恢复）、完整 CLI 与 esbuild 单文件打包 dist/sky-cu.mjs，并通过独立审查与 132/132 测试及本机 doctor 实测。",
+        "evidence": "基于 D3 commit 69235c6 由 GPT Sol 实现并经 verifier 独立只读审查（挖出 P1-1 stop 后 MCP 无法恢复、P2-1 空连接 release 误拉起 daemon）→ Sol 修补并补全回归用例 → verifier 复审 0 P0/P1 通过；总指挥逐文件核读 src/{mcp,cli}.mjs、bin/sky-cu.mjs、scripts/build.mjs、README.md，沙箱外运行 npm run build（dist/sky-cu.mjs 1,268,909 bytes）+ npm test 132/132 全通过（0 fail，7.93s）+ ./dist/sky-cu.mjs --version (0.1.0) + ./dist/sky-cu.mjs doctor --json (compatible: true, 6 版本校验与三态观测正常)。",
+        "finishedAt": "2026-12-15T09:29:20.435Z"
       }
     ],
-    "startedAt": "2026-12-15T09:11:29.256Z",
+    "startedAt": "2026-12-15T09:30:00.395Z",
     "reason": ""
   },
   "drafts": {}

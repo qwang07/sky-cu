@@ -227,17 +227,17 @@ function coordinator({ paths, maxQueueLength, timeoutMs, runtimeFactory, auditLo
 
   function adminRequest({ method, params }) {
     if (method === 'admin.status') return status();
+    const { app_id, force_reset, ...rule } = params;
     const current = showPolicy(getPolicySnapshot());
-    if (!current) throw new SkyCuError('POLICY_CORRUPT');
+    if (!current && !(method === 'admin.policy.set' && force_reset)) throw new SkyCuError('POLICY_CORRUPT');
     if (method === 'admin.policy.show') return current;
-    const { app_id, ...rule } = params;
     const next = method === 'admin.policy.set'
-      ? setPolicyApp(current, app_id, rule) : removePolicyApp(current, app_id);
+      ? setPolicyApp(current ?? { version: 1, apps: {} }, app_id, rule) : removePolicyApp(current, app_id);
     writePolicyAtomic(paths.policyPath, next);
     const updated = getPolicySnapshot();
     // A later re-grant must not revive a queued operation revoked in the meantime.
     for (const job of pending) {
-      if (job === active || job.args.app_id !== app_id) continue;
+      if (job === active || (current && job.args.app_id !== app_id)) continue;
       try {
         authorize(job, updated);
       } catch (error) {

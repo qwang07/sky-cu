@@ -1,7 +1,33 @@
+import { once } from 'node:events';
+import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { resolvePaths, verifySocketPathSafety } from './paths.mjs';
 import { ErrorCodeSchema, SkyCuError } from './protocol.mjs';
+
+export function daemonSocketPath(paths, channel) {
+  return channel === 'admin' ? path.join(paths.runtimeDir, 'admin.sock') : paths.socketPath;
+}
+
+export async function isDaemonListening(paths, channel, { signal, timeoutMs = 1000 } = {}) {
+  signal?.throwIfAborted();
+  const file = daemonSocketPath(paths, channel);
+  let socket;
+  try {
+    verifySocketPathSafety(file);
+    if (!fs.lstatSync(file, { throwIfNoEntry: false })) return false;
+    socket = net.connect(file);
+    socket.setTimeout(timeoutMs, () => socket.destroy(new SkyCuError('TIMEOUT')));
+    await once(socket, 'connect', { signal });
+    verifySocketPathSafety(file);
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ECONNREFUSED') return false;
+    throw error;
+  } finally {
+    socket?.destroy();
+  }
+}
 
 export class DaemonClient {
   #channel;
@@ -17,8 +43,10 @@ export class DaemonClient {
     if (!['admin', 'tool'].includes(channel)) throw new SkyCuError('INVALID_PARAMS');
     this.#channel = channel;
     this.#metadata = { clientName, clientPid };
-    this.#path = channel === 'admin' ? path.join(paths.runtimeDir, 'admin.sock') : paths.socketPath;
+    this.#path = daemonSocketPath(paths, channel);
   }
+
+  get closed() { return this.#closed; }
 
   #frame(id, method, params) {
     return JSON.stringify({ id, method, params, ...this.#metadata }) + '\n';

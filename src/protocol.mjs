@@ -146,7 +146,7 @@ export const AdminRpcSchema = z.discriminatedUnion('method', [
   adminRequest('admin.status'),
   adminRequest('admin.policy.show'),
   adminRequest('admin.policy.set', z.object({
-    ...target, access: AppAccessSchema, screenshot: z.boolean().optional(),
+    ...target, access: AppAccessSchema, screenshot: z.boolean().optional(), force_reset: z.boolean().optional(),
   }).strict()),
   adminRequest('admin.policy.remove', z.object(target).strict()),
 ]);
