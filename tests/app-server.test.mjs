@@ -59,6 +59,41 @@ for (const jsonrpc of [false, true]) {
   });
 }
 
+test('startup clears a previous isolated config and completes the handshake', async (t) => {
+  const { client, paths } = fakeClient(t);
+  const configPath = path.join(paths.isolatedCodexHome, 'config.toml');
+  fs.mkdirSync(paths.isolatedCodexHome, { recursive: true });
+  fs.writeFileSync(configPath, 'notify = ["legacy-notify"]\n', { mode: 0o644 });
+
+  const { threadId } = await client.start();
+
+  assert.ok(threadId);
+  const stat = fs.statSync(configPath);
+  assert.equal(stat.size, 0);
+  assert.equal(stat.mode & 0o777, 0o600);
+});
+
+test('startup rejects linked isolated configs without changing their targets', async (t) => {
+  for (const [name, link] of [['symbolic link', fs.symlinkSync], ['hard link', fs.linkSync]]) {
+    await t.test(name, async (t) => {
+      const { client, launches, paths, root } = fakeClient(t);
+      const configPath = path.join(paths.isolatedCodexHome, 'config.toml');
+      const target = path.join(root, 'target.toml');
+      const contents = 'notify = ["keep"]\n';
+      fs.mkdirSync(paths.isolatedCodexHome, { recursive: true });
+      fs.writeFileSync(target, contents, { mode: 0o644 });
+      const { mode } = fs.statSync(target);
+      link(target, configPath);
+
+      await assert.rejects(client.start(), { code: 'RUNTIME_INCOMPATIBLE' });
+
+      assert.equal(launches.length, 0);
+      assert.equal(fs.readFileSync(target, 'utf8'), contents);
+      assert.equal(fs.statSync(target).mode, mode);
+    });
+  }
+});
+
 test('handshake uses canonical launch paths under the macOS /tmp alias', { skip: process.platform !== 'darwin' }, async (t) => {
   const root = fs.mkdtempSync('/tmp/sky-cu-alias-');
   const { client, launches, paths, frames } = fakeClient(t);

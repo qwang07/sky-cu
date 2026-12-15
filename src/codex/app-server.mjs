@@ -40,9 +40,10 @@ function launchOptions({ paths, cuaRepl }, env) {
     fs.constants.O_CREAT | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o600);
   try {
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.uid !== process.getuid() || stat.nlink !== 1 || stat.size !== 0) {
+    if (!stat.isFile() || stat.uid !== process.getuid() || stat.nlink !== 1) {
       throw new SkyCuError('RUNTIME_INCOMPATIBLE', 'isolated_config');
     }
+    fs.ftruncateSync(fd, 0);
     fs.fchmodSync(fd, 0o600);
   } finally {
     fs.closeSync(fd);
