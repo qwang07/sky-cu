@@ -1,0 +1,23 @@
+{
+  "name": "sky-cu",
+  "version": "0.1.0",
+  "description": "Local-first macOS Codex Sky Computer Use bridge with strict policy intersection and MCP server.",
+  "type": "module",
+  "bin": {
+    "sky-cu": "./bin/sky-cu.mjs"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "test": "node --test tests/**/*.test.mjs",
+    "build": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "goals": [
+    {
+      "id": 1,
+      "title": "sky-cu MVP（自研 Codex Sky Computer Use 桥接服务）",
+      "status": "active",
+      "parent": null,
+      "order": null,
+      "split": "tasks",
+      "created": "2026-12-15",
+      "sections": [
+        {
+          "heading": "Description",
+          "body": "在 /Users/qwang/Documents/Projects/sky-cu 开发原生 ESM JS 自研 Codex Sky Computer Use 桥接服务（MCP + CLI），供 Antigravity、Claude Code、Claude 桌面版等共用。"
+        },
+        {
+          "heading": "Acceptance",
+          "body": "所有接入 sky-cu 的 Agent 均无法越权操作；每一次桌面操作都有明确的所有者、执行结果和可靠终止条件；D0–D5 全部通过单测与真机故障验收且与现有 codex-cu-bridge 并行互不干扰。"
+        },
+        {
+          "heading": "Approach",
+          "body": "原生 ESM JS（.mjs，Node ≥22，@modelcontextprotocol/sdk + zod + esbuild，node:test）。走公开 codex app-server 协议调 cua_repl（零模型 token + 出站 RPC 白名单 + 断路器）；多客户端连接 + 全局桌面串行队列；10 个固定原子工具（一期无任意 JS）；权限交集（sky-cu 本地 fail-closed 读写分档 AND Sky 原生策略）；严格会话状态机防迟到写入；归属可证的协议释放 + 三态系统观测；脱敏白名单审计。"
+        },
+        {
+          "heading": "Decisions",
+          "body": "1) 独立建仓 /Users/qwang/Documents/Projects/sky-cu，与 codex-cu-bridge 并行隔离；2) 采纳 GPT Astra P0 裁决：一期取消 batch_js、权限采用本地与 Sky 交集（不自动继承 Codex 授权）、连接绑定会话所有权、桌面写操作全局串行、超时返回 OUTCOME_UNKNOWN 严禁自动重放、一期只做归属可证的协议释放。"
+        }
+      ],
+      "tasks": [
+        {
+          "n": 1,
+          "mark": "~",
+          "title": "D0 仓库初始化与 8 项运行时 Spike 验证（Gemini 4 Neon）",
+          "acceptance": "仓库骨架、3 个依赖（@modelcontextprotocol/sdk/zod/esbuild）与 Milestone 就绪；docs/spikes/001-runtime-facts.md 完整记录 S1–S8 实测命令、版本矩阵、观察证据、未验证项与架构收敛结论，且无孤儿进程或菜单栏残留。"
+        },
+        {
+          "n": 2,
+          "mark": " ",
+          "title": "D1 权限交集引擎、协议契约、脱敏审计与 Fake App-Server（GPT Sol）",
+          "acceptance": "无需启动真实 Sky，node --test 验证所有非法参数、越权、配置损坏/缺失全拒绝、权限交集、策略版本热撤销、错误码分类、审计字段白名单（无 UI/输入原文泄露）与审计写入失败阻断新写操作全部通过。"
+        },
+        {
+          "n": 3,
+          "mark": " ",
+          "title": "D2 单会话运行时、Elicitation 状态机与可靠协议释放（GPT Astra）",
+          "acceptance": "基于 fake app-server 覆盖隔离启动、版本与签名校验、出站 RPC 白名单、禁模型断路器、Elicitation 状态机、超时/EOF/取消进 DRAINING、generation 防污染、未知写结果不重放、用户中断最高优先级与协议释放三态返回。"
+        },
+        {
+          "n": 4,
+          "mark": " ",
+          "title": "D3 10 个固定原子工具、快照有效期与全局串行多客户端调度（GPT Astra）",
+          "acceptance": "实现 10 个固定原子工具（无任意 JS）、snapshotId 有效期与 STALE_SNAPSHOT、内存截图限流零落盘、Unix Socket 0700/0600 与连接绑定会话、全局串行调度队列；集成测试覆盖多客户端并发隔离、A 断连/超时不对 B 产生迟到写入、排队撤权拦截。"
+        },
+        {
+          "n": 5,
+          "mark": " ",
+          "title": "D4 MCP Server、CLI 与 esbuild 单文件打包（GPT Sol）",
+          "acceptance": "esbuild 打包产出单文件 dist/sky-cu.mjs；使用打包后真实入口完成 MCP stdio 握手、工具调用、取消与异常退出测试（stdout 零杂散日志）；sky-cu mcp/status/doctor/release/policy/stop 全部冒烟通过。"
+        },
+        {
+          "n": 6,
+          "mark": " ",
+          "title": "D5 真机端到端验收与 10 项故障注入（Gemini 4 Neon）",
+          "acceptance": "在 Codex 沙箱外对安全测试应用（计算器/TextEdit，绝不碰企业微信）跑全套 build/单测与 10 项真机故障注入场景，逐项记录实测证据与未验证项，且未修改现有 codex-cu-bridge 配置。"
+        }
+      ]
+    }
+  ],
+  "run": {
+    "id": "b5e60cee-809e-4c3a-840e-8857db49e9cf",
+    "owner": "278dc5eb-1ac0-4dc1-9c25-ad4931620183",
+    "goal": 1,
+    "task": 1,
+    "status": "running",
+    "updates": {},
+    "receipts": [],
+    "startedAt": "2026-12-15T07:43:12.915Z",
+    "reason": ""
+  },
+  "drafts": {}
+}
