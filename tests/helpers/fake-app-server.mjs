@@ -63,6 +63,10 @@ function makeThreadId() {
 
 function operationFor(script) {
   // Recognize fixture operations by name. The fake never evaluates the script.
+  if (script.startsWith('await (async function runAtomic(')) {
+    const { tool, args } = JSON.parse(script.split('\n').at(-2));
+    return { tool, appId: args.app_id };
+  }
   if (/\b(?:listApps|list_apps)\s*\(/.test(script)) return 'listApps';
   if (/\b(?:getScreenshot|get_screenshot)\s*\(/.test(script)) return 'getScreenshot';
   return 'getAppState';
@@ -71,6 +75,19 @@ function operationFor(script) {
 function toolResult(operation, config) {
   const bundleId = config.bundleId ?? 'com.apple.calculator';
   const name = config.appName ?? 'Calculator';
+  if (operation.tool) {
+    const apps = config.listApps ?? [{ id: bundleId, displayName: name, isRunning: true }];
+    const output = (value) => textResult(JSON.stringify(value));
+    if (operation.tool === 'list_apps') return output({ apps });
+    if (!apps.some((app) => app.id === operation.appId && app.isRunning === true)) {
+      return output({ error: 'APP_NOT_RUNNING' });
+    }
+    if (operation.tool === 'screenshot') return toolResult('getScreenshot', config);
+    if (['inspect_app', 'wait_for'].includes(operation.tool)) {
+      return output({ ax: config.getAppState ?? '0 Window: Calculator\n1 Button: 5' });
+    }
+    return output({ ok: true, diff: config.diff ?? 'AX diff' });
+  }
   let result;
   if (operation === 'getScreenshot') {
     result = { isError: false, content: [{
@@ -146,8 +163,9 @@ function runServer(config, mode) {
     }
 
     const operation = operationFor(params.arguments.code);
-    switch (mode) {
+    switch (config.modeByTool?.[operation.tool] ?? mode) {
       case 'normal':
+        if (config.delayMs) return setTimeout(() => replyWithToolOutput(id, operation), config.delayMs);
         return replyWithToolOutput(id, operation);
       case 'require_elicitation': {
         const elicitationId = nextElicitationId++;
@@ -169,6 +187,7 @@ function runServer(config, mode) {
           // Keep the worker in this process group to reproduce a descendant surviving a parent-only kill.
           spawn(process.execPath, [scriptPath, '--late-write-worker', config.lateWritePath,
             String(config.lateWriteDelayMs ?? 1500)], { stdio: 'ignore', env: {} }).unref();
+          if (config.notifyWorker) process.stderr.write('worker_started');
         }
         return;
       case 'user_interrupted':

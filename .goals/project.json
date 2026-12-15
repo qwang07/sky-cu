@@ -48,13 +48,13 @@
         },
         {
           "n": 4,
-          "mark": "~",
+          "mark": "x",
           "title": "D3 10 个固定原子工具、快照有效期与全局串行多客户端调度（GPT Astra）",
           "acceptance": "实现 10 个固定原子工具（无任意 JS）、snapshotId 有效期与 STALE_SNAPSHOT、内存截图限流零落盘、Unix Socket 0700/0600 与连接绑定会话、全局串行调度队列；集成测试覆盖多客户端并发隔离、A 断连/超时不对 B 产生迟到写入、排队撤权拦截。"
         },
         {
           "n": 5,
-          "mark": " ",
+          "mark": "~",
           "title": "D4 MCP Server、CLI 与 esbuild 单文件打包（GPT Sol）",
           "acceptance": "esbuild 打包产出单文件 dist/sky-cu.mjs；使用打包后真实入口完成 MCP stdio 握手、工具调用、取消与异常退出测试（stdout 零杂散日志）；sky-cu mcp/status/doctor/release/policy/stop 全部冒烟通过。"
         },
@@ -68,10 +68,10 @@
     }
   ],
   "run": {
-    "id": "5b4c22a8-aa38-4182-8c02-7f5a86474eee",
+    "id": "456e3edf-dd26-41c6-92d1-28980572d23d",
     "owner": "278dc5eb-1ac0-4dc1-9c25-ad4931620183",
     "goal": 1,
-    "task": 4,
+    "task": 5,
     "status": "running",
     "updates": {},
     "receipts": [
@@ -98,9 +98,17 @@
         "summary": "D2 完成：落地隔离启动与兼容验签矩阵、Elicitation 独立状态机、出站 RPC 白名单与零模型断路器、进程组防迟到写入状态机与三态协议释放，并通过独立审查与 83/83 单测。",
         "evidence": "基于 D1 commit 8ce2163 由 GPT Astra 实现并经 verifier 独立只读审查（挖出 2 项真机必崩 P0 + 2 项 P1 + 2 项 P2）→ Astra 全部修补并补齐回归单测 → verifier 复审 0 P0/P1 通过；总指挥逐文件核读 src/codex/{compat,elicitation,app-server}.mjs、src/release.mjs、src/session/runtime.mjs，沙箱外 npm test 83/83 全部通过（0 fail，3.05s），且本机只读实测 inspectCodexRuntime() 6 个二进制严签通过。",
         "finishedAt": "2026-12-15T08:47:20.508Z"
+      },
+      {
+        "goal": 1,
+        "task": 4,
+        "runId": "5b4c22a8-aa38-4182-8c02-7f5a86474eee",
+        "summary": "D3 完成：落地快照失效管理、10 个固定参数化原子工具（无任意 JS、内存截图零落盘、只读不拉起应用）以及双 Socket 隔离的全局串行多客户端守护进程，并通过独立审查与 122/122 真实 Socket 集成测试。",
+        "evidence": "基于 D2 commit 5327d2a 由 GPT Astra 实现并经 verifier 独立只读审查（挖出首次/截图后 inspect_app 丢 AX 树 P0、无定位 scroll 暗调 getScreenshot P1 及 2 项 P2）→ Astra 全部修补并补齐回归单测 → verifier 复审 0 P0/P1 通过；总指挥逐文件核读 src/tools/{snapshots,atomic}.mjs、src/{daemon,daemon-client}.mjs，沙箱外真实 Unix Socket 实测 npm test 122/122 全通过（0 fail，7.95s）。",
+        "finishedAt": "2026-12-15T09:11:21.299Z"
       }
     ],
-    "startedAt": "2026-12-15T08:47:34.814Z",
+    "startedAt": "2026-12-15T09:11:29.256Z",
     "reason": ""
   },
   "drafts": {}
