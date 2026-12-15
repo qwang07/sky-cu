@@ -69,7 +69,7 @@
     {
       "id": 2,
       "title": "sky-cu v0.2（受限 batch 工具与归属可证 tmp 清理）",
-      "status": "active",
+      "status": "done",
       "parent": null,
       "order": null,
       "split": "tasks",
@@ -107,7 +107,7 @@
         },
         {
           "n": 3,
-          "mark": "~",
+          "mark": "x",
           "title": "V2-D3 构建、全量回归与真机端到端验收（Gemini 4 Neon）",
           "acceptance": "沙箱外 npm run build && npm test 全量通过；独立临时 SKY_CU_HOME 真机验收覆盖计算器 batch 性能对比、TextEdit 多步输入与剪贴板守恒、release 清理 run-<uuid> 且历史哨兵保留、在途热撤权与单图限流，记录 docs/verification/v0.2-real-device-report.md 且零残留/零修改宿主配置。"
         }
@@ -119,7 +119,7 @@
     "owner": "17351776-0f27-4471-873c-972b9ce221de",
     "goal": 2,
     "task": 3,
-    "status": "running",
+    "status": "stopped",
     "updates": {},
     "receipts": [
       {
@@ -185,10 +185,18 @@
         "summary": "V2-D2 完成：落地受限结构化 batch 工具全栈实现（11 工具、analyzeBatch、validateResult 钩子、保守不确定写、在途热撤权、慢消费者单图限流、0.2.0 升级），通过独立审查与 196/196 沙箱外测试。",
         "evidence": "GPT Astra 实现（基于回滚点 2ffdca9）并经 verifier 只读审查 0 P0/P1 通过（2 条极微 P2 备注因已 fail-closed 且按奥卡姆剃刀原则不采纳）；总指挥逐段核读 src/{protocol,policy,audit,codex/elicitation,session/runtime,tools/atomic,daemon,daemon-client,mcp}.mjs 及 package.json/README.md 全部 diff，确认 src/release.mjs 与 requiredCuaTools 零改动、零新增第三方依赖；沙箱外 npm run build（dist/sky-cu.mjs 1,290,250 bytes）与 npm test 196/196 全绿（耗时 17.71s），完整覆盖 A1–A6 与 B1–B11。",
         "finishedAt": "2026-12-15T12:45:26.789Z"
+      },
+      {
+        "goal": 2,
+        "task": 3,
+        "runId": "821b6de7-048b-4af1-8497-659d287f2106",
+        "summary": "V2-D3 完成：全量 196/196 回归与真机端到端性能/故障验收全部通过，sky-cu v0.2（Goal #2）闭环结项。",
+        "evidence": "基于提交 383311d（dist/sky-cu.mjs 0.2.0, 1,290,250 bytes），沙箱外 npm run build && npm test 196/196 全绿（17.71s）；docs/verification/v0.2-real-device-report.md 完整记录真机验收与故障注入证据：计算器 5 步 batch 均值 561ms（含截图 520ms，较 v0.1 单步 2,795ms 提速 ~5×，原生 MCP image block 零 base64 重复）、TextEdit 中文+ASCII 多步 batch 剪贴板 SHA-256 守恒且跨步 observedDiff 与 46 条 audit.jsonl（含 stepCount）零泄露、release 后本轮 run-<uuid> 清零且历史哨兵 SHA-256 完好、B7 真机在途热撤权（纯读返 POLICY_DENIED / 含写返 OUTCOME_UNKNOWN）、B10 并发单图 QUEUE_FULL 与断连槽位释放、B11 旧 daemon 返 UNSUPPORTED_CAPABILITY 零单步降级；终态核查 0 残留进程、宿主配置零变更。",
+        "finishedAt": "2026-12-15T12:51:11.990Z"
       }
     ],
     "startedAt": "2026-12-15T12:45:48.239Z",
-    "reason": ""
+    "reason": "目标已验收完成"
   },
   "drafts": {}
 }
