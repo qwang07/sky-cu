@@ -36,13 +36,13 @@
         },
         {
           "n": 2,
-          "mark": "~",
+          "mark": "x",
           "title": "D1 权限交集引擎、协议契约、脱敏审计与 Fake App-Server（GPT Sol）",
           "acceptance": "无需启动真实 Sky，node --test 验证所有非法参数、越权、配置损坏/缺失全拒绝、权限交集、策略版本热撤销、错误码分类、审计字段白名单（无 UI/输入原文泄露）与审计写入失败阻断新写操作全部通过。"
         },
         {
           "n": 3,
-          "mark": " ",
+          "mark": "~",
           "title": "D2 单会话运行时、Elicitation 状态机与可靠协议释放（GPT Astra）",
           "acceptance": "基于 fake app-server 覆盖隔离启动、版本与签名校验、出站 RPC 白名单、禁模型断路器、Elicitation 状态机、超时/EOF/取消进 DRAINING、generation 防污染、未知写结果不重放、用户中断最高优先级与协议释放三态返回。"
         },
@@ -68,10 +68,10 @@
     }
   ],
   "run": {
-    "id": "832807b0-0ee2-40c1-ad2a-7f15de1b5f80",
+    "id": "4998cc19-14f5-405c-bf45-c0788050ee1d",
     "owner": "278dc5eb-1ac0-4dc1-9c25-ad4931620183",
     "goal": 1,
-    "task": 2,
+    "task": 3,
     "status": "running",
     "updates": {},
     "receipts": [
@@ -82,9 +82,17 @@
         "summary": "D0 完成：初始化 /Users/qwang/Documents/Projects/sky-cu 仓库骨架与 Milestone，完成 S1–S8 真机运行时验证并锁死 D1–D3 架构边界。",
         "evidence": "commit 5c4ee6f（仓库骨架、3个直接依赖 @modelcontextprotocol/sdk@1.32.2 / zod@4.6.7 / esbuild@0.28.2、Milestone 建档）+ docs/spikes/001-runtime-facts.md 完整记录 S1–S8 实测输出（out-s1-s3.json ~ out-s8.json）、6个二进制 codesign --verify --strict (TeamIdentifier=2DC432GLL2)、7项未验证边界 U1–U7 与架构收敛裁决；verifier 独立复核确认零孤儿进程/零截图与光标残留/零污染 codex-cu-bridge。",
         "finishedAt": "2026-12-15T07:57:37.228Z"
+      },
+      {
+        "goal": 1,
+        "task": 2,
+        "runId": "832807b0-0ee2-40c1-ad2a-7f15de1b5f80",
+        "summary": "D1 完成：落地路径安全校验、Zod v4 10 工具协议契约、fail-closed 权限交集引擎、白名单脱敏审计与 Fake App-Server，并通过独立审查与 37/37 单测。",
+        "evidence": "基于 D0 commit 04aee15 由 GPT Sol 实现并经 verifier 独立只读审查 + 8 项审查修复闭环；总指挥逐文件核读 src/{paths,protocol,policy,audit}.mjs 并在沙箱外运行 npm test 37/37 全部通过（0 fail，耗时 952ms），覆盖 Zod v4 10 工具严格契约、fail-closed 权限交集、版本校验、0700/0600 路径与 socket 校验、白名单脱敏审计、fake-app-server 全故障模式。",
+        "finishedAt": "2026-12-15T08:24:19.475Z"
       }
     ],
-    "startedAt": "2026-12-15T07:57:49.416Z",
+    "startedAt": "2026-12-15T08:24:26.076Z",
     "reason": ""
   },
   "drafts": {}
