@@ -65,14 +65,61 @@
           "acceptance": "在 Codex 沙箱外对安全测试应用（计算器/TextEdit，绝不碰企业微信）跑全套 build/单测与 10 项真机故障注入场景，逐项记录实测证据与未验证项，且未修改现有 codex-cu-bridge 配置。"
         }
       ]
+    },
+    {
+      "id": 2,
+      "title": "sky-cu v0.2（受限 batch 工具与归属可证 tmp 清理）",
+      "status": "active",
+      "parent": null,
+      "order": null,
+      "split": "tasks",
+      "created": "2026-12-15",
+      "sections": [
+        {
+          "heading": "Description",
+          "body": "在 /Users/qwang/Documents/Projects/sky-cu 完成 v0.2 体验与卫生优化：受限结构化 batch 工具 + release 归属可证清理隔离临时目录。"
+        },
+        {
+          "heading": "Acceptance",
+          "body": "受限 batch 工具与独立 run-<uuid> 隔离临时目录清理全部落地并通过 A1–A6 / B1–B11 自动化测试及真机安全应用（计算器/TextEdit）性能与故障验收，零新增依赖、零修改宿主配置。"
+        },
+        {
+          "heading": "Approach",
+          "body": "按 GPT Astra 审查裁决分三阶段交付：V2-D1（GPT Sol）落地独立 run-<uuid> 临时目录、run 级归属证明与安全清理；V2-D2（GPT Astra）落地受限 batch 工具、analyzeBatch 统一能力推导、validateResult 状态机钩子、保守不确定写、在途热撤权与慢消费者单图限流；V2-D3（Gemini 4 Neon）负责构建、全量回归与真机性能/故障验收。"
+        },
+        {
+          "heading": "Decisions",
+          "body": "1) 采用受控静态多索引策略：允许静态控件批内多 element_index，硬禁 verify:true/scroll/inspect_app/screenshot 后再用旧索引，且 REPL binding 丢失即返 STALE_SNAPSHOT；2) 取消启动前清空历史 tmp/，改为每轮独立 run-<uuid> 目录并仅在 processExited && ownsChild 时清理；3) 保持 ReleaseResultSchema 五字段与 executeProtocolRelease 签名不变。"
+        }
+      ],
+      "tasks": [
+        {
+          "n": 1,
+          "mark": "~",
+          "title": "V2-D1 独立运行临时目录、生命周期归属与安全清理（GPT Sol）",
+          "acceptance": "paths.mjs 提供纯只读 verifyPrivateDir、createIsolatedRunTmpDir 与受控 removeIsolatedRunDir；app-server.mjs 每轮分配 run-<uuid> TMPDIR 且不清理历史目录、提供 cleanupIsolatedTmp(expectedGeneration)；runtime.mjs 修复复用客户端 spawn 前失败归属边界并在 ownsChild && processExited 后清理且失败受控审计；executeProtocolRelease 与 ReleaseResultSchema 五字段不变；A1–A6 全部单测通过。"
+        },
+        {
+          "n": 2,
+          "mark": " ",
+          "title": "V2-D2 受限结构化 batch 工具全栈实现与单测（GPT Astra）",
+          "acceptance": "protocol.mjs 新增 batch 契约与唯一纯函数 analyzeBatch；policy/elicitation/audit 支持 batch 交集与 stepCount；runtime.mjs 新增 validateResult 内部验证钩子与保守不确定写保护；atomic.mjs 合并 runAtomic 支持 batch、REPL binding 严格校验、跨步脱敏与字节预算；daemon/daemon-client/mcp 支持在途热撤权、超时预算、慢消费者单图限流、逐帧字节上限、原生图像拆分与 0.2.0 打包更新；B1–B11 全部测试通过。"
+        },
+        {
+          "n": 3,
+          "mark": " ",
+          "title": "V2-D3 构建、全量回归与真机端到端验收（Gemini 4 Neon）",
+          "acceptance": "沙箱外 npm run build && npm test 全量通过；独立临时 SKY_CU_HOME 真机验收覆盖计算器 batch 性能对比、TextEdit 多步输入与剪贴板守恒、release 清理 run-<uuid> 且历史哨兵保留、在途热撤权与单图限流，记录 docs/verification/v0.2-real-device-report.md 且零残留/零修改宿主配置。"
+        }
+      ]
     }
   ],
   "run": {
-    "id": "e6e5510b-2a96-45ce-8a2d-71005352d247",
-    "owner": "278dc5eb-1ac0-4dc1-9c25-ad4931620183",
-    "goal": 1,
-    "task": 6,
-    "status": "stopped",
+    "id": "52321d44-3687-4e30-9932-b4e93520a0c9",
+    "owner": "17351776-0f27-4471-873c-972b9ce221de",
+    "goal": 2,
+    "task": 1,
+    "status": "running",
     "updates": {},
     "receipts": [
       {
@@ -124,8 +171,8 @@
         "finishedAt": "2026-12-15T10:46:13.332Z"
       }
     ],
-    "startedAt": "2026-12-15T09:30:00.395Z",
-    "reason": "目标已验收完成"
+    "startedAt": "2026-12-15T12:11:55.277Z",
+    "reason": ""
   },
   "drafts": {}
 }
