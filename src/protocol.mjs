@@ -56,10 +56,8 @@ export const KeySpecSchema = z.string().min(1).max(64).transform((value, ctx) =>
 
 const target = { app_id: BundleIdSchema };
 const SnapshotIdSchema = z.string().trim().min(1).max(128);
-const element = {
-  snapshot_id: SnapshotIdSchema.optional(),
-  element_index: z.number().int().nonnegative().optional(),
-};
+const snapshot = { snapshot_id: SnapshotIdSchema.optional() };
+const index = { element_index: z.number().int().nonnegative().optional() };
 const coordinates = { x: z.number().optional(), y: z.number().optional() };
 const verify = { verify: z.boolean().optional() };
 
@@ -76,33 +74,101 @@ function hasExclusiveLocator({ element_index, snapshot_id, x, y }, allowUnlocate
   return (x !== undefined && y !== undefined) || (allowUnlocated && x === undefined && y === undefined);
 }
 
+const inspectFields = {
+  query: z.string().max(200).optional(),
+  full: z.boolean().optional(),
+  max_lines: z.number().int().min(1).max(2000).default(400),
+};
+const screenshotFields = { max_bytes: z.number().int().min(64 * 1024).max(5 * 1024 * 1024).optional() };
+const clickFields = {
+  ...index, ...coordinates, ...verify,
+  button: z.enum(['left', 'right', 'middle']).optional(),
+  clicks: z.number().int().min(1).max(3).optional(),
+  modifier: z.enum(['shift', 'ctrl', 'alt', 'super']).optional(),
+};
+const textFields = { ...index, ...verify, text: z.string().min(1).max(4000) };
+const keyFields = { ...verify, key: KeySpecSchema };
+const scrollFields = {
+  ...index, ...coordinates,
+  direction: z.enum(['up', 'down', 'left', 'right']),
+  pages: z.number().positive().max(20).default(1),
+};
+
+export const writeTools = Object.freeze(['click', 'type_text', 'press_key', 'scroll']);
+export const RequiredToolsSchema = z.array(z.enum([...writeTools, 'inspect_app', 'screenshot'])).min(1);
+const BatchStepSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('click'), ...clickFields }).strict(),
+  z.object({ action: z.literal('type_text'), ...textFields }).strict(),
+  z.object({ action: z.literal('press_key'), ...keyFields }).strict(),
+  z.object({ action: z.literal('scroll'), ...scrollFields }).strict(),
+  z.object({ action: z.literal('inspect_app'), ...inspectFields }).strict(),
+  z.object({ action: z.literal('screenshot'), ...screenshotFields }).strict(),
+  z.object({ action: z.literal('sleep'), ms: z.number().int().min(10).max(2000) }).strict(),
+]);
+
+export function analyzeBatch({ steps }) {
+  const tools = new Set();
+  let nativeOperationCount = 0;
+  let totalSleepMs = 0;
+  let usesElementIndex = false;
+  for (const step of steps) {
+    if (step.action === 'sleep') {
+      totalSleepMs += step.ms;
+      continue;
+    }
+    tools.add(step.action);
+    usesElementIndex ||= step.element_index !== undefined;
+    nativeOperationCount += step.action === 'type_text'
+      ? step.text.split(/(\r\n?|\n|\t)/).filter(Boolean).length + Number(step.element_index !== undefined) : 1;
+  }
+  const requiredTools = Object.freeze([...tools]);
+  return Object.freeze({
+    requiredTools, isWrite: requiredTools.some((name) => writeTools.includes(name)),
+    hasScreenshot: tools.has('screenshot'), usesElementIndex, stepCount: steps.length, nativeOperationCount, totalSleepMs,
+  });
+}
+
+const batch = z.object({
+  ...target, ...snapshot, steps: z.array(BatchStepSchema).min(1).max(20),
+}).strict().superRefine((args, ctx) => {
+  const { requiredTools, totalSleepMs, nativeOperationCount, usesElementIndex } = analyzeBatch(args);
+  const reject = (message, path = ['steps']) => ctx.addIssue({ code: 'custom', message, path });
+  if (!requiredTools.length) reject('At least one desktop action is required');
+  if (totalSleepMs > 5000 || nativeOperationCount > 64) reject('Batch operation budget exceeded');
+  if (usesElementIndex && !args.snapshot_id) reject(snapshotIssue.message, snapshotIssue.path);
+  let textLength = 0;
+  let invalidated = false;
+  const observations = new Set();
+  for (const [i, step] of args.steps.entries()) {
+    const { action, element_index, verify } = step;
+    if (element_index !== undefined && invalidated) reject('Index after snapshot change', ['steps', i]);
+    if (action === 'click' || action === 'scroll') {
+      const snapshot_id = element_index === undefined ? undefined : args.snapshot_id;
+      if (!hasExclusiveLocator({ ...step, snapshot_id }, action === 'scroll')) reject('Invalid locator', ['steps', i]);
+    }
+    if (action === 'type_text') textLength += step.text.length;
+    if (action === 'inspect_app' || action === 'screenshot') {
+      if (observations.has(action)) reject('Duplicate observation', ['steps', i]);
+      observations.add(action);
+    }
+    invalidated ||= verify === true || action === 'scroll' || observations.size > 0;
+  }
+  if (textLength > 16000) reject('Batch text budget exceeded');
+});
+
 export const ToolSchemas = Object.freeze({
   list_apps: z.object({ include_denied: z.literal(false).optional() }).strict(),
-  inspect_app: z.object({
-    ...target,
-    query: z.string().max(200).optional(),
-    full: z.boolean().optional(),
-    max_lines: z.number().int().min(1).max(2000).default(400),
-  }).strict(),
-  screenshot: z.object({ ...target, max_bytes: z.number().int().min(64 * 1024).max(5 * 1024 * 1024).optional() }).strict(),
-  click: z.object({
-    ...target, ...element, ...coordinates, ...verify,
-    button: z.enum(['left', 'right', 'middle']).optional(),
-    clicks: z.number().int().min(1).max(3).optional(),
-    modifier: z.enum(['shift', 'ctrl', 'alt', 'super']).optional(),
-  }).strict().refine((params) => hasExclusiveLocator(params), {
+  inspect_app: z.object({ ...target, ...inspectFields }).strict(),
+  screenshot: z.object({ ...target, ...screenshotFields }).strict(),
+  click: z.object({ ...target, ...snapshot, ...clickFields }).strict().refine((params) => hasExclusiveLocator(params), {
     message: 'Supply either an element index with a snapshot ID or both coordinates',
   }),
-  type_text: z.object({ ...target, ...element, ...verify, text: z.string().min(1).max(4000) })
-    .strict().refine(hasElementSnapshot, snapshotIssue),
-  press_key: z.object({ ...target, ...verify, key: KeySpecSchema }).strict(),
-  scroll: z.object({
-    ...target, ...element, ...coordinates,
-    direction: z.enum(['up', 'down', 'left', 'right']),
-    pages: z.number().positive().max(20).default(1),
-  }).strict().refine((params) => hasExclusiveLocator(params, true), {
+  type_text: z.object({ ...target, ...snapshot, ...textFields }).strict().refine(hasElementSnapshot, snapshotIssue),
+  press_key: z.object({ ...target, ...keyFields }).strict(),
+  scroll: z.object({ ...target, ...snapshot, ...scrollFields }).strict().refine((params) => hasExclusiveLocator(params, true), {
     message: 'Supply an element index with a snapshot ID, both coordinates, or no locator',
   }),
+  batch,
   wait_for: z.object({
     ...target,
     match: z.object({

@@ -101,3 +101,14 @@ test('an exposed file or symlink cannot redirect or receive audit data', (t) => 
   assert.deepEqual(exposedAudit.record({ event: 'status' }), { ok: true });
   assert.equal(exposedAudit.degraded, true);
 });
+
+test('B9 batch audit accepts only bounded integer counts and omits inputs and observations', (t) => {
+  const file = path.join(fixture(t), 'audit.jsonl');
+  const audit = createAuditLog(file);
+  for (const stepCount of [1, 20, 0, 21, 1.5, '2']) {
+    audit.record({ tool: 'batch', stepCount, steps: ['secret'], observedDiff: 'secret', image: 'secret' });
+  }
+  const bytes = fs.readFileSync(file, 'utf8');
+  assert.doesNotMatch(bytes, /secret|steps|observedDiff|image/);
+  assert.deepEqual(bytes.trim().split('\n').map((line) => JSON.parse(line).stepCount), [1, 20, undefined, undefined, undefined, undefined]);
+});

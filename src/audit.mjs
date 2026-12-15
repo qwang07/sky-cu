@@ -15,6 +15,7 @@ const auditFields = {
   clientPid: ClientPidSchema,
   appId: BundleIdSchema,
   tool: ToolNameSchema,
+  stepCount: z.number().int().min(1).max(20),
   policyVersion: z.number().int().nonnegative(),
   decision: ShortIdentifierSchema,
   reason: ShortIdentifierSchema,

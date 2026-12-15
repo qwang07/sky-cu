@@ -45,7 +45,7 @@ function fixture(policy = policySnapshot) {
       if (state.failure) throw state.failure;
     };
   }
-  const context = vm.createContext({ cua: {
+  const context = vm.createContext({ setTimeout, cua: {
     listApps(opts) { assert.equal(opts.emit, false); return state.apps; },
     getApp(id) {
       calls.push(['getApp', id]);
@@ -55,7 +55,7 @@ function fixture(policy = policySnapshot) {
   } });
   const runtime = {
     runtimeGeneration: 9,
-    async execute({ code }) {
+    async execute({ code, validateResult }) {
       const content = [{ type: 'text', text: 'first call intro' }];
       context.nodeRepl = {
         write(text) { content.push({ type: 'text', text }); },
@@ -67,7 +67,7 @@ function fixture(policy = policySnapshot) {
         },
       };
       await vm.runInContext('(async () => { ' + code + ' })()', context);
-      return { content };
+      return validateResult({ content });
     },
   };
   const run = (tool, args = target) => atomic.execute({ tool, args, runtime, sessionId: 'A', policySnapshot: policy });
@@ -267,4 +267,162 @@ test('arbitrary JS, untyped locators and extra fields never reach the runtime', 
     press_key: { key: 'ctrl+evil()' }, scroll: { direction: 'up);evil()' },
   })) await assert.rejects(run(tool, { app_id, ...args }), { code: 'INVALID_PARAMS' });
   assert.deepEqual(calls, []);
+});
+
+const clickStep = { action: 'click', x: 1, y: 2 };
+const inspectStep = { action: 'inspect_app' };
+const shotStep = { action: 'screenshot', max_bytes: 65536 };
+const keyStep = { action: 'press_key', key: 'shift+left' };
+const batchArgs = (...steps) => ({ app_id, steps });
+
+test('B1/B2 atomic validation refuses the entire batch before runtime entry', async () => {
+  const { runtime, run } = fixture();
+  let calls = 0;
+  runtime.execute = () => { calls++; };
+  await assert.rejects(run('batch', batchArgs(clickStep, { ...keyStep, key: 'shift+Super+q' })), { code: 'FORBIDDEN_SHORTCUT' });
+  for (const step of [{ ...keyStep, verify: true }, { action: 'scroll', direction: 'left' }, inspectStep, shotStep]) {
+    await assert.rejects(run('batch', { snapshot_id: 'snap', ...batchArgs(step, { action: 'click', element_index: 0 }) }),
+      { code: 'INVALID_PARAMS' });
+  }
+  assert.equal(calls, 0);
+});
+
+test('B3 missing or foreign REPL binding refuses even a later index before any click or getApp', async () => {
+  const { run, context, calls } = fixture();
+  for (const tool of ['click', 'batch']) {
+    const args = locator(await run('inspect_app'));
+    calls.length = 0;
+    if (tool === 'click') delete context.__skyCuBinding;
+    else context.__skyCuBinding = { id: other };
+    await assert.rejects(run(tool, tool === 'click' ? args :
+      { ...batchArgs(clickStep, { action: 'click', element_index: 0 }), snapshot_id: args.snapshot_id }),
+    { code: 'STALE_SNAPSHOT', zeroWrites: true });
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('one closed invocation reuses static indexes, maps keys and only issues a final full AX snapshot', async () => {
+  const { state, calls, run, runtime } = fixture();
+  const old = locator(await run('inspect_app'));
+  const execute = runtime.execute;
+  let dispatches = 0;
+  runtime.execute = (options) => { dispatches++; return execute(options); };
+  const result = await run('batch', { snapshot_id: old.snapshot_id, ...batchArgs(
+    { action: 'click', element_index: 0 }, { action: 'type_text', element_index: 1, text: 'ab\r\n中文' },
+    keyStep, { action: 'scroll', direction: 'up' }, shotStep, { ...inspectStep, query: 'Save' },
+  ) });
+  assert.equal(dispatches, 1);
+  assert.deepEqual(calls.slice(2).map((call) => call.slice(0, 2)), [
+    ['click', 0], ['click', 1], ['typeText', 'ab'], ['pressKey', 'Return'], ['paste', '中文'],
+    ['pressKey', 'shift+Left'], ['scroll', 0], ['getScreenshot', { emit: false }], ['getAXState', { emit: false, disableDiffing: true }],
+  ]);
+  assert.equal(result.image.dataBase64, state.image.toString('base64'));
+  assert.equal(result.results[4].byteLength, state.image.length);
+  assert.match(result.results[5].ax, /Button Save/);
+  assert.doesNotMatch(result.results[5].ax, /Field/);
+  assert.equal(result.generation, 9);
+  await assert.rejects(run('click', old), stale);
+  await run('click', locator(result));
+  const next = locator(await run('inspect_app'));
+  assert.equal((await run('batch', batchArgs(inspectStep, keyStep))).snapshotId, undefined);
+  await assert.rejects(run('click', next), stale);
+  const work = run('batch', batchArgs(shotStep));
+  await assert.rejects(run('screenshot'), { code: 'QUEUE_FULL' });
+  await work;
+  assert.equal((await run('inspect_app')).ax, state.ax);
+});
+
+test('sleep checks liveness before further actions and never claims zero writes after a write', async () => {
+  for (const wrote of [false, true]) {
+    const { state, context, run, calls } = fixture();
+    let checks = 0;
+    context.cua.listApps = () => ++checks === 1 ? state.apps : [];
+    await assert.rejects(run('batch', batchArgs(wrote ? clickStep : inspectStep, { action: 'sleep', ms: 10 }, keyStep)),
+      wrote ? { code: 'INTERNAL_ERROR' } : { code: 'APP_NOT_RUNNING', zeroWrites: true });
+    assert.equal(context.__skyCuBinding, undefined);
+    assert.equal(checks, 2);
+    assert.ok(!calls.some(([name]) => name === 'pressKey'));
+  }
+});
+
+test('B9 redacts every verified diff before clipping but preserves requested AX and hides thrown text', async () => {
+  const { run, context, state, calls } = fixture();
+  const input = 'secret.*\r\nsecret\t私密';
+  const steps = [{ ...keyStep, verify: true }, { action: 'type_text', text: input, verify: true },
+    { ...clickStep, verify: true }, { ...keyStep, verify: true }, inspectStep];
+  await run('inspect_app');
+  let reads = 0;
+  context.__skyCuBinding.app.getAXState = () => 'secret.* secret 私密 ' +
+    (reads++ === 0 ? 'x'.repeat(15978) : '') + 'secret.* 私密';
+  const { results } = await run('batch', batchArgs(...steps));
+  for (const { observedDiff } of results.slice(0, 4)) {
+    assert.match(observedDiff, /^\[redacted\] \[redacted\] \[redacted\]/);
+    assert.doesNotMatch(observedDiff, /secret|私密|\.\*/);
+  }
+  assert.match(results.at(-1).ax, /secret\.\*/);
+  state.failure = new SkyCuError('INTERNAL_ERROR', input);
+  calls.length = 0;
+  await assert.rejects(run('batch', batchArgs(...steps)), { message: 'INTERNAL_ERROR' });
+  assert.deepEqual(calls, [['pressKey', 'shift+Left']]);
+});
+
+test('batch text is bounded as serialized UTF-8 including escaping and keeps all steps', async () => {
+  const { run, state } = fixture();
+  state.ax = '测😀\u0001'.repeat(30000);
+  const result = await run('batch', batchArgs(clickStep, inspectStep));
+  assert.equal(result.truncated, true);
+  assert.equal(result.results[1].truncated, true);
+  assert.equal(result.results[1].lineCount, 1);
+  assert.ok(result.results[1].ax.isWellFormed());
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 65536);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)).results.map(({ action }) => action), ['click', 'inspect_app']);
+  assert.ok(result.snapshotId);
+});
+
+test('B4/B5 partial writes and invalid reports drain once, never replay, never audit success', async (t) => {
+  const report = (...results) => JSON.stringify({ ok: true, results });
+  for (const [name, config, second = keyStep] of [
+    ['approval', { modeByTool: { batch: 'require_elicitation' }, elicitationBundleId: other }],
+    ['JSON', { batchText: 'broken' }], ['missing', { batchText: report({ action: 'click' }) }],
+    ['order', { batchText: report({ action: 'press_key' }, { action: 'click' }) }],
+    ['extra field', { batchText: report({ action: 'click', text: 'private' }, { action: 'press_key' }) }],
+    ['missing diff', { batchText: report({ action: 'click' }, { action: 'press_key' }) }, { ...keyStep, verify: true }],
+    ['unexpected image', { extraImage: true }], ['oversized image', { imageBytes: 65537 }, shotStep],
+    ['bad base64', { getScreenshot: 'broken!' }, shotStep],
+    ['unmarked failure', { batchText: '{"error":"APP_NOT_RUNNING"}' }],
+    ['forged marker', { batchText: '{"error":"STALE_SNAPSHOT","zeroWrites":true,"extra":1}' }],
+  ]) await t.test(name, async (t) => {
+    const { root, client, frames } = fakeClient(t, 'normal', config);
+    config.stepLog = root + '/steps';
+    const events = [];
+    const runtime = new SessionRuntime({ client, getPolicySnapshot: () => policySnapshot,
+      auditLog: { record(entry) { events.push(entry); } }, observeFn: () => ({}) });
+    await runtime.start();
+    await assert.rejects(createAtomicTools().execute({ tool: 'batch', args: batchArgs(clickStep, second),
+      runtime, sessionId: 'A', policySnapshot }), { code: 'OUTCOME_UNKNOWN', retryable: false });
+    assert.equal(fs.readFileSync(config.stepLog, 'utf8').split('\n')[0], 'click');
+    if (name === 'approval') {
+      assert.equal(fs.readFileSync(config.stepLog, 'utf8'), 'click\n');
+      assert.ok(events.some((e) => e.event === 'elicitation' && e.decision === 'cancel'));
+    }
+    assert.equal(frames.filter((f) => f.params?.tool === 'js').length, 1);
+    assert.deepEqual(events.filter((e) => e.event === 'state').map((e) => e.decision),
+      ['STARTING', 'READY', 'EXECUTING', 'DRAINING', 'RELEASING', 'CLOSED']);
+    assert.equal(events.filter((e) => e.event === 'release').length, 1);
+    assert.ok(!events.some((e) => e.event === 'executed'));
+    assert.equal(events.find((e) => e.event === 'execution_failed').stepCount, 2);
+  });
+});
+
+test('only explicit REPL zero-write preflights preserve the original error and a ready runtime', async (t) => {
+  for (const error of ['STALE_SNAPSHOT', 'APP_NOT_RUNNING']) {
+    const { client } = fakeClient(t, 'normal', { batchText: JSON.stringify({ error, zeroWrites: true }) });
+    const runtime = new SessionRuntime({ client, getPolicySnapshot: () => policySnapshot,
+      auditLog: { record() {} }, observeFn: () => ({}) });
+    await runtime.start();
+    await assert.rejects(createAtomicTools().execute({ tool: 'batch', args: batchArgs(clickStep),
+      runtime, sessionId: 'A', policySnapshot }), { code: error, zeroWrites: true });
+    assert.equal(runtime.state, 'READY');
+    await runtime.release();
+  }
 });

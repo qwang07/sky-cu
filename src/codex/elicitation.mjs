@@ -17,7 +17,8 @@ function decide(request, call, bundleId, getPolicySnapshot) {
   try {
     return evaluateElicitation({
       policySnapshot: getPolicySnapshot(), expectedBundleId: call.expectedBundleId,
-      elicitationBundleId: bundleId, tool: call.tool, policyVersionAtDispatch: call.policyVersionAtDispatch,
+      elicitationBundleId: bundleId, tool: call.tool, requiredTools: call.requiredTools,
+      policyVersionAtDispatch: call.policyVersionAtDispatch,
     });
   } catch {
     return { reason: 'policy_corrupt' };

@@ -3,7 +3,7 @@ import { createAuditLog, isToolAllowedWhenAuditDegraded } from '../audit.mjs';
 import { classifyToolError, CodexAppServerClient } from '../codex/app-server.mjs';
 import { resolvePaths } from '../paths.mjs';
 import { evaluateAccess, loadPolicy } from '../policy.mjs';
-import { BundleIdSchema, SkyCuError, ToolNameSchema } from '../protocol.mjs';
+import { BundleIdSchema, RequiredToolsSchema, SkyCuError, ToolNameSchema, writeTools } from '../protocol.mjs';
 import { executeProtocolRelease } from '../release.mjs';
 
 const transitions = {
@@ -17,7 +17,6 @@ const transitions = {
   QUARANTINED: [],
 };
 
-const writeTools = new Set(['click', 'type_text', 'press_key', 'scroll']);
 let nextGeneration = 0;
 
 function currentPolicy() {
@@ -152,14 +151,29 @@ export class SessionRuntime {
     return this.#execute(options, false);
   }
 
-  async #execute({ tool, appId, code, title, isWrite = writeTools.has(tool), timeoutMs = 30000, signal }, reset) {
+  async #execute({
+    tool, appId, code, title, isWrite = writeTools.includes(tool), timeoutMs = 30000, signal,
+    requiredTools, stepCount, validateResult,
+  }, reset) {
     this.#require('READY');
     const started = performance.now();
+    const batch = tool === 'batch';
     let dispatched = false;
+    let validating = false;
     let fields = {};
     try {
+      if (batch) {
+        const parsed = RequiredToolsSchema.safeParse(requiredTools);
+        if (!parsed.success || typeof validateResult !== 'function'
+          || isWrite !== parsed.data.some((name) => writeTools.includes(name))
+          || (stepCount !== undefined && (!Number.isInteger(stepCount) || stepCount < 1 || stepCount > 20))) {
+          throw new SkyCuError('INVALID_PARAMS');
+        }
+        requiredTools = Object.freeze(parsed.data);
+      }
       if (!reset && (!ToolNameSchema.safeParse(tool).success || ['release', 'status'].includes(tool)
-        || typeof code !== 'string' || isWrite !== writeTools.has(tool))) {
+        || typeof code !== 'string' || (!batch && isWrite !== writeTools.includes(tool))
+        || (validateResult !== undefined && typeof validateResult !== 'function'))) {
         throw new SkyCuError('INVALID_PARAMS');
       }
       if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483000
@@ -172,13 +186,14 @@ export class SessionRuntime {
       const policySnapshot = reset ? undefined : this.#getPolicySnapshot();
       fields = reset ? { reason: 'js_reset' } : {
         tool, appId: BundleIdSchema.safeParse(appId).data, policyVersion: policySnapshot?.version,
+        ...(batch && stepCount !== undefined && { stepCount }),
       };
       this.#record('execute', fields);
       if ((this.#auditFailed || this.#auditLog.degraded) && !isToolAllowedWhenAuditDegraded(tool)) {
         throw new SkyCuError('AUDIT_UNAVAILABLE');
       }
       if (!reset) {
-        const access = evaluateAccess({ policySnapshot, tool, appId });
+        const access = evaluateAccess({ policySnapshot, tool, appId, requiredTools });
         if (!access.allowed) throw new SkyCuError(access.errorCode);
       }
       this.#blocked = false;
@@ -188,26 +203,47 @@ export class SessionRuntime {
       this.#transition('EXECUTING');
       if (this.#auditFailed || this.#auditLog.degraded) throw new SkyCuError('AUDIT_UNAVAILABLE');
       if (fields.appId) this.#touched.add(fields.appId);
-      const activeCall = reset ? undefined : {
+      const activeCall = reset ? undefined : Object.freeze({
         childGeneration: this.#client.generation, threadId: this.#threadId, serverName: 'cua_repl',
         expectedBundleId: appId, tool, policyVersionAtDispatch: policySnapshot.version,
-      };
-      dispatched = true;
-      const result = await this.#client.callTool(reset ? 'js_reset' : 'js',
-        reset ? {} : { code, title, timeout_ms: timeoutMs }, {
-          signal: callSignal, turnId: this.#turnId, timeoutMs, activeCall, getPolicySnapshot: this.#getPolicySnapshot,
-        });
+        ...(batch && { requiredTools }),
+      });
+      // An aborted REPL can still wake up from sleep and write during the release hook.
+      const stopBatch = () => this.#client.terminateProcessGroup({ force: true });
+      if (batch) callSignal.addEventListener('abort', stopBatch, { once: true });
+      let result;
+      try {
+        dispatched = true;
+        result = await this.#client.callTool(reset ? 'js_reset' : 'js',
+          reset ? {} : { code, title, timeout_ms: timeoutMs }, {
+            signal: callSignal, turnId: this.#turnId, timeoutMs, activeCall, getPolicySnapshot: this.#getPolicySnapshot,
+          });
+      } finally {
+        if (batch) callSignal.removeEventListener('abort', stopBatch);
+      }
       checkResult(result, this.#blocked);
       if (callSignal.aborted || this.#client.dirty) throw new SkyCuError('INTERNAL_ERROR');
+      if (validateResult) {
+        validating = true;
+        result = await validateResult(result);
+        validating = false;
+        if (callSignal.aborted || this.#client.dirty) throw new SkyCuError('INTERNAL_ERROR');
+      }
       if (reset) this.#generation = ++nextGeneration;
       this.#transition('READY');
       this.#record('executed', { ...fields, durationMs: performance.now() - started });
       return result;
     } catch (cause) {
       let error = cause instanceof SkyCuError ? cause : new SkyCuError('INTERNAL_ERROR');
+      if (batch && dispatched && error.code === 'TIMEOUT' && !this.#client.dirty) {
+        this.#client.terminateProcessGroup({ force: true });
+      }
       const interrupted = error.code === 'USER_INTERRUPTED';
-      const drain = dispatched && (error.code !== 'APPROVAL_REQUIRED' || this.#client.dirty);
-      if (drain && isWrite && ['TIMEOUT', 'INTERNAL_ERROR'].includes(error.code)) {
+      const zeroWrites = validating && error.zeroWrites === true
+        && ['APP_NOT_RUNNING', 'STALE_SNAPSHOT'].includes(error.code);
+      const uncertain = batch && isWrite && dispatched && !interrupted && !zeroWrites;
+      const drain = dispatched && (uncertain || this.#client.dirty || (!zeroWrites && error.code !== 'APPROVAL_REQUIRED'));
+      if (uncertain || (drain && isWrite && ['TIMEOUT', 'INTERNAL_ERROR'].includes(error.code))) {
         error = new SkyCuError('OUTCOME_UNKNOWN');
       }
       this.#record('execution_failed', { ...fields, errorCode: error.code, durationMs: performance.now() - started });

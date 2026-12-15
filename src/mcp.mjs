@@ -17,6 +17,9 @@ const descriptions = {
   type_text: 'Type text in an interactive app. An element_index requires its current snapshot_id.',
   press_key: 'Press keys in an interactive app. System shortcuts are blocked.',
   scroll: 'Scroll in an interactive app. An element_index requires its current snapshot_id.',
+  batch: 'Run 1–20 steps in one app without rollback. Reuse snapshot_id only for static controls. '
+    + 'No element_index after verify:true, scroll, inspect_app or screenshot. End with inspect_app for a new snapshot. '
+    + 'A screenshot returns a native MCP image block.',
   wait_for: 'Wait for text or an accessibility element in an allowed, running app.',
   release: 'Release only the current session and report the observed desktop state.',
   status: 'Report the current session and executor status without starting the Sky runtime.',
@@ -49,12 +52,10 @@ export async function ensureDaemonRunning(paths, signal) {
 
 const jsonText = (value) => ({ type: 'text', text: JSON.stringify(value) });
 
-export async function runMcp(paths = resolvePaths()) {
+export async function runMcp(paths = resolvePaths(), { transport = new StdioServerTransport(), client } = {}) {
   const server = new Server({ name: 'sky-cu', version: pkg.version }, { capabilities: { tools: {} } });
-  const transport = new StdioServerTransport();
   const lifecycle = new AbortController();
   const closed = Promise.withResolvers();
-  let client;
   let connecting;
 
   async function connectDaemon() {
@@ -88,6 +89,10 @@ export async function runMcp(paths = resolvePaths()) {
       }
       const daemon = await connectDaemon();
       const result = await daemon.callTool(name, args, { signal });
+      if (name === 'batch' && result.image) {
+        const { image, ...rest } = result;
+        return { content: [{ type: 'image', data: image.dataBase64, mimeType: image.mimeType }, jsonText(rest)] };
+      }
       if (name !== 'screenshot') return { content: [jsonText(result)] };
       const { dataBase64, mimeType, appId, byteLength, disclosure } = result;
       return { content: [

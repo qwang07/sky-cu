@@ -5,13 +5,17 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { Duplex, PassThrough } from 'node:stream';
 import { before, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { JSONRPCMessageSchema, LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
-import { DaemonClient } from '../src/daemon-client.mjs';
+import { DaemonClient, readLines } from '../src/daemon-client.mjs';
 import { startDaemon } from '../src/daemon.mjs';
+import { runMcp } from '../src/mcp.mjs';
 import { resolvePaths } from '../src/paths.mjs';
 import { writePolicyAtomic } from '../src/policy.mjs';
 import { ReleaseResultSchema } from '../src/protocol.mjs';
@@ -29,7 +33,7 @@ const wait = {
   timeout_ms: 15000, interval_ms: 2000,
 };
 const toolNames = [
-  'list_apps', 'inspect_app', 'screenshot', 'click', 'type_text', 'press_key', 'scroll', 'wait_for', 'release', 'status',
+  'list_apps', 'inspect_app', 'screenshot', 'click', 'type_text', 'press_key', 'scroll', 'batch', 'wait_for', 'release', 'status',
 ];
 
 before(() => execFileSync(process.execPath, [build], { timeout: 15000 }));
@@ -113,7 +117,7 @@ function startMcp(t, env) {
       protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name, version: '1.0' },
     });
     assert.equal(result.protocolVersion, LATEST_PROTOCOL_VERSION);
-    assert.deepEqual(result.serverInfo, { name: 'sky-cu', version: '0.1.0' });
+    assert.deepEqual(result.serverInfo, { name: 'sky-cu', version: '0.2.0' });
     assert.deepEqual(result.capabilities, { tools: {} });
     send({ method: 'notifications/initialized' });
   }
@@ -175,7 +179,7 @@ async function fakeDaemon(t) {
   return { ...fixture, client, runtimes };
 }
 
-test('bundled MCP initializes, advertises only the ten atomic tools, and rejects bad calls without a socket',
+test('bundled MCP initializes, advertises eleven tools, and rejects bad calls without a socket',
   { timeout: 10000 }, async (t) => {
     const { env, paths } = temporaryContext(t);
     const mcp = startMcp(t, env);
@@ -189,6 +193,8 @@ test('bundled MCP initializes, advertises only the ten atomic tools, and rejects
     }
     assert.equal(tools.find(({ name }) => name === 'click').inputSchema.properties.snapshot_id.type, 'string');
     for (const [name, args, code] of [
+      ['batch', { ...target, steps: [{ action: 'click', x: 1, y: 2 },
+        { action: 'press_key', key: 'shift+Super+q' }] }, 'FORBIDDEN_SHORTCUT'],
       ['batch_js', {}, 'UNSUPPORTED_CAPABILITY'], ['js', {}, 'UNSUPPORTED_CAPABILITY'],
       ['admin.stop', {}, 'UNSUPPORTED_CAPABILITY'], ['click', { ...target, element_index: 1 }, 'INVALID_PARAMS'],
       ['press_key', { ...target, key: 'shift+Super+q' }, 'FORBIDDEN_SHORTCUT'],
@@ -232,8 +238,8 @@ test('bundled CLI handles help, version, offline commands and corrupt policy', {
   const { env, paths } = temporaryContext(t);
   assert.match(await cli(env, '--help'), /Usage: sky-cu/);
   assert.match(await cli(env, '-h'), /policy set/);
-  assert.equal((await cli(env, '--version')).trim(), '0.1.0');
-  assert.equal((await exec(bundle, ['-v'], { env, timeout: 8000 })).stdout.trim(), '0.1.0');
+  assert.equal((await cli(env, '--version')).trim(), '0.2.0');
+  assert.equal((await exec(bundle, ['-v'], { env, timeout: 8000 })).stdout.trim(), '0.2.0');
   const { policyVersion, ...status } = await cliJson(env, 'status');
   assert.ok(policyVersion > 0);
   assert.deepEqual(status, { running: false, policyStatus: 'missing',
@@ -313,6 +319,17 @@ test('bundled MCP calls fake Sky over a real Unix socket and returns screenshot 
       disclosure: 'sky_runtime_may_write_tmp_jpeg' });
     assert.deepEqual(fs.readdirSync(root, { recursive: true }).sort(), filesBefore);
     assert.deepEqual(filesBefore.filter((file) => /\.(jpe?g|png)$/i.test(file)), []);
+
+    const batch = await call('batch', { ...target, steps: [
+      { action: 'press_key', key: 'enter' }, { action: 'screenshot' }, { action: 'inspect_app' },
+    ] });
+    assert.equal(batch.content.length, 2);
+    assert.deepEqual(batch.content[0], image);
+    assert.doesNotMatch(batch.content[1].text, /dataBase64|\/9j\/2Q==/);
+    const batchText = JSON.parse(batch.content[1].text);
+    assert.ok(batchText.snapshotId);
+    assert.deepEqual(batchText.results[1], { action: 'screenshot', mimeType: 'image/jpeg',
+      byteLength: 4, disclosure: 'sky_runtime_may_write_tmp_jpeg' });
 
     const fresh = toolText(await call('inspect_app', target));
     assert.deepEqual(toolText(await call('click', { ...target, element_index: 1, snapshot_id: fresh.snapshotId })),
@@ -430,4 +447,67 @@ test('bundled MCP reconnects on status after the bundled CLI stops the daemon', 
   assert.notEqual(recovered.sessionId, first.sessionId);
   assert.equal(fs.statSync(paths.socketPath).isSocket(), true);
   await mcp.finish();
+});
+
+test('B11 bundled MCP forwards old daemon UNSUPPORTED_CAPABILITY without splitting or retrying', async (t) => {
+  const { env, paths, root } = temporaryContext(t);
+  if (!await socketAvailable(t, root)) return;
+  fs.mkdirSync(paths.runtimeDir, { recursive: true, mode: 0o700 });
+  const calls = [];
+  const legacy = net.createServer((socket) => {
+    createInterface({ input: socket }).on('line', (line) => {
+      const frame = JSON.parse(line);
+      calls.push(frame.params.tool);
+      socket.write(JSON.stringify({ id: frame.id, error: { code: 'UNSUPPORTED_CAPABILITY' } }) + '\n');
+    });
+  });
+  await once(legacy.listen(paths.socketPath), 'listening');
+  t.after(() => legacy.close());
+  fs.chmodSync(paths.socketPath, 0o600);
+  const mcp = startMcp(t, env);
+  await mcp.initialize();
+  const result = await mcp.request('tools/call', { name: 'batch', arguments: { app_id, steps: [
+    { action: 'click', x: 0, y: 0 }, { action: 'press_key', key: 'enter' },
+  ] } });
+  assert.equal(result.isError, true);
+  assert.equal(JSON.parse(result.content[0].text).error.code, 'UNSUPPORTED_CAPABILITY');
+  await mcp.finish();
+  assert.deepEqual(calls, ['batch']);
+});
+
+test('B10/B11 MCP emits image bytes once and never retries unsupported batch over in-memory RPC', async (t) => {
+  const { paths } = temporaryContext(t);
+  fs.mkdirSync(paths.runtimeDir, { recursive: true, mode: 0o700 });
+  const requests = new PassThrough();
+  const replies = new PassThrough();
+  t.mock.method(net, 'connect', () => Duplex.from({ readable: replies, writable: requests }));
+  const calls = [];
+  const image = { mimeType: 'image/jpeg', dataBase64: '/9j/2Q==' };
+  const metadata = { appId: app_id, results: [{ action: 'click' }, { action: 'screenshot',
+    mimeType: image.mimeType, byteLength: 4, disclosure: 'sky_runtime_may_write_tmp_jpeg' }] };
+  readLines(requests, 1024, ({ id, params }) => {
+    calls.push(params.tool);
+    const response = calls.length === 1 ? { result: { ...metadata, image } } : { error: { code: 'UNSUPPORTED_CAPABILITY' } };
+    replies.write(JSON.stringify({ id, ...response }) + '\n');
+  });
+  const [local, transport] = InMemoryTransport.createLinkedPair();
+  const server = runMcp(paths, { transport, client: new DaemonClient({ paths }) });
+  const client = new Client({ name: 'Test', version: '1' });
+  try {
+    await client.connect(local);
+    const call = () => client.callTool({ name: 'batch', arguments: { app_id, steps: [
+      { action: 'click', x: 0, y: 0 }, { action: 'screenshot' },
+    ] } });
+    assert.deepEqual((await call()).content, [
+      { type: 'image', data: image.dataBase64, mimeType: image.mimeType },
+      { type: 'text', text: JSON.stringify(metadata) },
+    ]);
+    const result = await call();
+    assert.equal(result.isError, true);
+    assert.equal(JSON.parse(result.content[0].text).error.code, 'UNSUPPORTED_CAPABILITY');
+    assert.deepEqual(calls, ['batch', 'batch']);
+  } finally {
+    await client.close();
+    await server;
+  }
 });

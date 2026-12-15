@@ -4,11 +4,14 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { z } from 'zod';
 import { createAuditLog } from './audit.mjs';
+import { readLines } from './daemon-client.mjs';
 import { ensurePrivateDir, resolvePaths, verifySocketPathSafety } from './paths.mjs';
 import {
   evaluateAccess, filterAllowedRunningApps, loadPolicy, removePolicyApp, setPolicyApp, showPolicy, writePolicyAtomic,
 } from './policy.mjs';
-import { ClientMetadataSchema, createConnectionSessions, parseDaemonRequest, SkyCuError, ToolRpcSchema } from './protocol.mjs';
+import {
+  analyzeBatch, ClientMetadataSchema, createConnectionSessions, parseDaemonRequest, SkyCuError, ToolRpcSchema,
+} from './protocol.mjs';
 import { SessionRuntime } from './session/runtime.mjs';
 import { createAtomicTools } from './tools/atomic.mjs';
 import { createSnapshots } from './tools/snapshots.mjs';
@@ -50,12 +53,13 @@ function coordinator({ paths, maxQueueLength, timeoutMs, runtimeFactory, auditLo
     return policy;
   }
 
-  function authorize({ session, tool, args }, policySnapshot = getPolicySnapshot()) {
+  function authorize({ session, tool, args, batch, revoked }, policySnapshot = getPolicySnapshot()) {
+    if (revoked) throw new SkyCuError('POLICY_DENIED');
     const appId = args.app_id;
-    const access = evaluateAccess({ policySnapshot, tool, appId });
+    const access = evaluateAccess({ policySnapshot, tool, appId, requiredTools: batch?.requiredTools });
     if (!access.allowed || auditLog.degraded) {
       const code = access.errorCode ?? 'AUDIT_UNAVAILABLE';
-      record(session, { event: 'rejected', appId, tool,
+      record(session, { event: 'rejected', appId, tool, stepCount: batch?.stepCount,
         policyVersion: policySnapshot.version, reason: access.reason, errorCode: code });
       throw new SkyCuError(code);
     }
@@ -100,10 +104,18 @@ function coordinator({ paths, maxQueueLength, timeoutMs, runtimeFactory, auditLo
   }
 
   function check(job) {
+    if (job.revoked) throw new SkyCuError('POLICY_DENIED');
     if (job.session.interrupted) throw new SkyCuError('USER_INTERRUPTED');
     if (job.controller.signal.aborted || stopped || job.session.closed || performance.now() >= job.deadline) {
       throw new SkyCuError('TIMEOUT');
     }
+  }
+
+  function remaining(job) {
+    const left = job.deadline - performance.now();
+    const ms = Math.min(timeoutMs, job.batch ? Math.floor(left) : Math.ceil(left));
+    if (job.batch && ms < Math.max(1000, job.batch.totalSleepMs + 1000)) throw new SkyCuError('TIMEOUT');
+    return Math.max(1, ms);
   }
 
   async function dispatch(job) {
@@ -117,7 +129,8 @@ function coordinator({ paths, maxQueueLength, timeoutMs, runtimeFactory, auditLo
       authorize(job);
     }
     if (runtime?.state === 'QUARANTINED') throw new SkyCuError('RUNTIME_QUARANTINED');
-    if (args.element_index !== undefined) {
+    if (job.batch) remaining(job);
+    if (job.batch?.usesElementIndex || args.element_index !== undefined) {
       snapshots.validate({ sessionId: session.sessionId, appId: args.app_id,
         snapshotId: args.snapshot_id, runtimeGeneration: runtime?.runtimeGeneration });
     }
@@ -130,7 +143,7 @@ function coordinator({ paths, maxQueueLength, timeoutMs, runtimeFactory, auditLo
       snapshots.invalidateAll();
       owner = session;
       try {
-        await runtime.reset({ signal, timeoutMs });
+        await runtime.reset({ signal, timeoutMs: job.batch ? remaining(job) : timeoutMs });
       } catch (error) {
         await runtime.release('reset_failed');
         throw error;
@@ -138,9 +151,17 @@ function coordinator({ paths, maxQueueLength, timeoutMs, runtimeFactory, auditLo
     }
     check(job);
     const policySnapshot = authorize(job);
+    const executionMs = remaining(job);
     if (args.app_id) session.touched.add(args.app_id);
     const result = await atomic.execute({ sessionId: session.sessionId, tool, args, runtime, signal,
-      policySnapshot, timeoutMs: Math.min(timeoutMs, Math.max(1, Math.ceil(job.deadline - performance.now()))) });
+      policySnapshot, timeoutMs: executionMs,
+      beforeDelivery: () => {
+        if (job.batch) check(job);
+        if (job.batch || tool === 'inspect_app' || tool === 'wait_for' || tool === 'screenshot' || args.verify) {
+          authorize(job);
+        }
+      },
+    });
     if (tool === 'list_apps') return filterAllowedRunningApps(authorize(job), result);
     return result;
   }
@@ -182,7 +203,10 @@ function coordinator({ paths, maxQueueLength, timeoutMs, runtimeFactory, auditLo
       } catch (error) {
         if (error.code === 'USER_INTERRUPTED') interrupt(session);
         if (session.interrupted) finish(job, new SkyCuError('USER_INTERRUPTED'));
-        else if (job.tool === 'wait_for' && performance.now() >= job.deadline
+        else if (job.revoked && error.code !== 'OUTCOME_UNKNOWN') finish(job, new SkyCuError('POLICY_DENIED'));
+        else if (job.batch && job.controller.signal.aborted && error.code !== 'OUTCOME_UNKNOWN') {
+          finish(job, new SkyCuError('TIMEOUT'));
+        } else if (job.tool === 'wait_for' && performance.now() >= job.deadline
           && ['TIMEOUT', 'INTERNAL_ERROR'].includes(error.code)) {
           finish(job, null, { matched: false, appId: job.args.app_id, elapsedMs: elapsed(job) });
         } else finish(job, error);
@@ -202,7 +226,7 @@ function coordinator({ paths, maxQueueLength, timeoutMs, runtimeFactory, auditLo
     };
   }
 
-  function toolRequest(session, { id, method, params }) {
+  function toolRequest(session, { id, method, params }, batch) {
     if (method === 'tool.cancel') {
       const job = session.jobs.get(params.requestId);
       if (job) cancel(job);
@@ -213,11 +237,13 @@ function coordinator({ paths, maxQueueLength, timeoutMs, runtimeFactory, auditLo
     if (tool === 'release') return release(session);
     if (tool === 'status') return status(session);
     if (session.interrupted) throw new SkyCuError('USER_INTERRUPTED');
-    authorize({ session, tool, args });
+    authorize({ session, tool, args, batch });
     if (pending.size - (active ? 1 : 0) >= maxQueueLength) throw new SkyCuError('QUEUE_FULL');
     const start = performance.now();
-    const job = { id, session, tool, args, start, controller: new AbortController(),
-      deadline: tool === 'wait_for' ? start + args.timeout_ms : Infinity, ...Promise.withResolvers() };
+    const job = { id, session, tool, args, batch, start, controller: new AbortController(),
+      deadline: batch ? start + timeoutMs : tool === 'wait_for' ? start + args.timeout_ms : Infinity,
+      ...Promise.withResolvers() };
+    if (batch) job.deadlineTimer = setTimeout(() => cancel(job), timeoutMs);
     if (tool === 'wait_for') job.deadlineTimer = setTimeout(() => expire(job), args.timeout_ms);
     session.jobs.set(id, job);
     pending.add(job);
@@ -235,13 +261,14 @@ function coordinator({ paths, maxQueueLength, timeoutMs, runtimeFactory, auditLo
       ? setPolicyApp(current ?? { version: 1, apps: {} }, app_id, rule) : removePolicyApp(current, app_id);
     writePolicyAtomic(paths.policyPath, next);
     const updated = getPolicySnapshot();
-    // A later re-grant must not revive a queued operation revoked in the meantime.
+    // Revocation is terminal for both queued and active jobs, even after a re-grant.
     for (const job of pending) {
-      if (job === active || (current && job.args.app_id !== app_id)) continue;
+      if (job !== active && current && job.args.app_id !== app_id) continue;
       try {
         authorize(job, updated);
       } catch (error) {
-        finish(job, error);
+        job.revoked = true;
+        cancel(job, error.code);
       }
     }
     return showPolicy(updated);
@@ -341,27 +368,25 @@ async function claim(paths, files) {
   return unlock;
 }
 
-function readLines(socket, limit, receive) {
-  let parts = [];
-  let bytes = 0;
-  socket.on('data', (chunk) => {
-    let start = 0;
-    while (start < chunk.length && !socket.destroyed) {
-      const end = chunk.indexOf(10, start);
-      const part = chunk.subarray(start, end < 0 ? chunk.length : end);
-      bytes += part.length;
-      if (bytes > limit) return socket.destroy();
-      parts.push(part);
-      if (end < 0) break;
-      const line = Buffer.concat(parts, bytes);
-      parts = [];
-      bytes = 0;
-      start = end + 1;
-      try {
-        receive(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(line)));
-      } catch {
-        socket.destroy();
-      }
+function deliverImage(socket, line, timeoutMs) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      socket.destroy();
+      finish();
+    }, timeoutMs);
+    function finish() {
+      clearTimeout(timer);
+      socket.off('close', finish);
+      socket.off('error', finish);
+      resolve();
+    }
+    socket.once('close', finish);
+    socket.once('error', finish);
+    try {
+      socket.write(line, finish);
+    } catch {
+      socket.destroy();
+      finish();
     }
   });
 }
@@ -369,9 +394,10 @@ function readLines(socket, limit, receive) {
 export async function startDaemon({
   paths = resolvePaths(), runtimeFactory = (options) => new SessionRuntime(options),
   auditLog = createAuditLog(paths.auditLogPath), timeoutMs = 30000,
-  maxConnections = 16, maxMessageBytes = 1024 * 1024, maxQueueLength = 64,
+  maxConnections = 16, maxMessageBytes = 1024 * 1024, maxQueueLength = 64, imageWriteTimeoutMs = 10000,
 } = {}) {
-  if (![maxConnections, maxMessageBytes, maxQueueLength, timeoutMs].every((n) => Number.isSafeInteger(n) && n > 0)) {
+  if (![maxConnections, maxMessageBytes, maxQueueLength, timeoutMs, imageWriteTimeoutMs]
+    .every((n) => Number.isSafeInteger(n) && n > 0) || timeoutMs > 2147483000 || imageWriteTimeoutMs > 2147483647) {
     throw new SkyCuError('INVALID_PARAMS');
   }
   const adminPath = path.join(paths.runtimeDir, 'admin.sock');
@@ -434,15 +460,16 @@ export async function startDaemon({
             session = { ...sessions.bind(socket, { clientName, clientPid }),
               jobs: new Map(), touched: new Set(), interrupted: false };
           }
-          if (request.params.tool === 'screenshot') {
+          const batch = request.params.tool === 'batch' ? analyzeBatch(request.params.args) : undefined;
+          if (request.params.tool === 'screenshot' || batch?.hasScreenshot) {
             if (imagePending) throw new SkyCuError('QUEUE_FULL');
             reserved = imagePending = true;
           }
-          result = await scheduler.toolRequest(session, request);
+          result = await scheduler.toolRequest(session, request, batch);
         }
         if (!socket.writable) return;
         const line = JSON.stringify({ id, result }) + '\n';
-        if (reserved) await new Promise((resolve) => socket.write(line, resolve));
+        if (reserved) await deliverImage(socket, line, imageWriteTimeoutMs);
         else socket.write(line);
       } catch (error) {
         const code = error instanceof SkyCuError ? error.code : 'INTERNAL_ERROR';

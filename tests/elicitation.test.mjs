@@ -67,3 +67,17 @@ test('unbound, late, malformed, ambiguous or unauthorized requests cancel with s
     assert.doesNotMatch(JSON.stringify(options.events), /private|password|always/);
   }
 });
+
+test('batch permissions come only from the active call, never the elicitation request', () => {
+  const options = fixture();
+  options.activeCall.tool = 'batch';
+  options.getPolicySnapshot = () => ({ ...policy, apps: { [app]: { access: 'read-only' } } });
+  options.request.params.requiredTools = ['inspect_app'];
+  options.request.params._meta.tool_params.requiredTools = ['inspect_app'];
+  for (const requiredTools of [undefined, [], ['inspect_app', 'click'], ['screenshot']]) {
+    options.activeCall.requiredTools = requiredTools;
+    assert.equal(handleElicitationRequest(options).action, 'cancel');
+  }
+  options.activeCall.requiredTools = ['inspect_app'];
+  assert.equal(handleElicitationRequest(options).action, 'accept');
+});

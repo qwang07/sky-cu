@@ -32,14 +32,14 @@ async function until(condition) {
   }
 }
 
-async function fixture(t, { config = {}, options = {}, prepare, quarantine = false } = {}) {
+async function fixture(t, { config = {}, options = {}, clientOptions = {}, prepare, quarantine = false } = {}) {
   let daemon;
   const clients = [];
   t.after(async () => {
     for (const client of clients) client.close();
     await daemon?.stop();
   });
-  const fake = fakeClient(t, 'normal', config);
+  const fake = fakeClient(t, 'normal', config, clientOptions);
   const { paths, client, frames } = fake;
   writePolicyAtomic(paths.policyPath, { version: 1, apps: { [app_id]: { access: 'interactive' } } });
   await prepare?.(fake);
@@ -64,7 +64,7 @@ async function fixture(t, { config = {}, options = {}, prepare, quarantine = fal
 }
 
 // Keep the real framing, session binding, runtime and audit file without a Unix listener.
-function memoryTransport(t) {
+function memoryTransport(t, onConnection) {
   const servers = new Map();
   t.mock.method(net.Server.prototype, 'listen', function (file) {
     servers.set(file, this);
@@ -78,7 +78,9 @@ function memoryTransport(t) {
   t.mock.method(net, 'connect', (file) => {
     const requests = new PassThrough();
     const replies = new PassThrough();
-    servers.get(file).emit('connection', Duplex.from({ readable: requests, writable: replies }));
+    const peer = Duplex.from({ readable: requests, writable: replies });
+    onConnection?.(peer);
+    servers.get(file).emit('connection', peer);
     return Duplex.from({ readable: replies, writable: requests });
   });
 }
@@ -252,7 +254,7 @@ for (const cause of ['timeout', 'disconnect', 'abort']) {
 
 test('hot policy denial blocks queued writes before reset and audits no input', async (t) => {
   const { a, b, admin, calls, paths, frames } = await fixture(t, { config: { delayMs: 200 } });
-  const work = inspect(b);
+  const work = assert.rejects(inspect(b), { code: 'POLICY_DENIED' });
   await until(() => calls().length === 1);
   const denied = assert.rejects(a.callTool('type_text', { app_id, text: 'DO-NOT-LOG' }), { code: 'POLICY_DENIED' });
   await until(async () => (await status(a)).queueDepth === 1);
@@ -271,7 +273,7 @@ test('hot policy denial blocks queued writes before reset and audits no input', 
 
 test('corrupt external policy is rejected on dequeue without touching runtime', async (t) => {
   const { a, paths, calls } = await fixture(t, { config: { delayMs: 120 } });
-  const first = inspect(a);
+  const first = assert.rejects(inspect(a), { code: 'POLICY_CORRUPT' });
   const queued = assert.rejects(inspect(a), { code: 'POLICY_CORRUPT' });
   await until(() => calls().length === 1);
   fs.writeFileSync(paths.policyPath, '{');
@@ -419,3 +421,207 @@ test('client verifies private socket permissions on every send', async (t) => {
   assert.equal(runtimes.length, 0);
   fs.chmodSync(paths.socketPath, 0o600);
 });
+
+const batch = (...steps) => ({ app_id, steps });
+const tap = { action: 'click', x: 2, y: 3 };
+const ax = { action: 'inspect_app' };
+const imageStep = { action: 'screenshot' };
+const sleep = (ms) => ({ action: 'sleep', ms });
+const unknown = { code: 'OUTCOME_UNKNOWN', retryable: false };
+
+for (const cause of ['timeout', 'abort', 'disconnect', 'oversized_frame']) {
+  test('B6 batch retires the old process group without late writes on ' + cause, { timeout: 6000 }, async (t) => {
+    memoryTransport(t);
+    const config = { modeByTool: { batch: cause === 'oversized_frame' ? cause : 'hang_and_late_write' },
+      notifyWorker: true, lateWriteDelayMs: cause === 'timeout' ? 1550 : 450 };
+    const { a, b, launches, signals, calls, runtimes } = await fixture(t, {
+      config, options: { timeoutMs: cause === 'timeout' ? 1200 : 3000 }, clientOptions: { maxLineBytes: 32768 },
+      prepare({ root }) { config.lateWritePath = path.join(root, 'late-write'); },
+    });
+    await inspect(a);
+    const started = once(launches[0].child.stderr, 'data');
+    const controller = new AbortController();
+    const work = assert.rejects(a.callTool('batch', batch(tap, ax), { signal: controller.signal }), unknown);
+    await started;
+    if (cause === 'abort') controller.abort();
+    if (cause === 'disconnect') a.close();
+    await work;
+    await inspect(b);
+    assert.equal(runtimes[0].state, 'CLOSED');
+    assert.deepEqual(calls(), ['inspect_app', 'batch', 'inspect_app']);
+    assert.equal(launches.length, 2);
+    const group = -launches[0].child.pid;
+    assert.ok(signals.some(({ pid, signal }) => pid === group && signal === 'SIGKILL'));
+    assert.throws(() => process.kill(group, 0), { code: 'ESRCH' });
+    await delay(520);
+    assert.ok(!fs.existsSync(config.lateWritePath));
+  });
+}
+
+test('B6 client rejects oversized UTF-8 replies before parsing with and without a newline', async (t) => {
+  for (const ending of ['\n', '']) {
+    const requests = new PassThrough();
+    const replies = new PassThrough();
+    const socket = Duplex.from({ readable: replies, writable: requests });
+    const connect = t.mock.method(net, 'connect', () => socket);
+    const { paths } = fakeClient(t);
+    ensurePrivateDir(paths.runtimeDir);
+    const client = new DaemonClient({ paths, maxMessageBytes: 64 });
+    const call = assert.rejects(client.callTool('batch', batch(tap)), unknown);
+    const line = Buffer.from(JSON.stringify({ id: 1, result: '测'.repeat(20) }) + ending);
+    replies.write(line.subarray(0, 40));
+    replies.write(line.subarray(40));
+    await call;
+    assert.ok(client.closed && socket.destroyed);
+    connect.mock.restore();
+  }
+});
+
+for (const [method, args, error] of [
+  ['set', batch(tap, sleep(2000), ax), unknown],
+  ['set', batch(sleep(2000), ax), { code: 'POLICY_DENIED' }],
+  ['remove', batch(sleep(2000), imageStep), { code: 'POLICY_DENIED' }],
+]) test('B7 active batch ' + method + ' revocation during sleep blocks delivery of ' + args.steps.at(-1).action
+  + ' for ' + args.steps[0].action, async (t) => {
+  memoryTransport(t);
+  const { a, admin, calls, launches, runtimes, paths } = await fixture(t, { config: { notifySleep: true } });
+  await inspect(a);
+  const started = once(launches[0].child.stderr, 'data');
+  const request = assert.rejects(a.callTool('batch', args), error);
+  await started;
+  const now = performance.now();
+  await admin.callAdmin('admin.policy.' + method, method === 'set' ? { app_id, access: 'deny' } : target);
+  await admin.callAdmin('admin.policy.set', { app_id, access: 'interactive' });
+  await request;
+  assert.ok(performance.now() - now < 1500);
+  assert.deepEqual(calls(), ['inspect_app', 'batch']);
+  assert.equal(runtimes[0].state, 'CLOSED');
+  const audit = fs.readFileSync(paths.auditLogPath, 'utf8').trim().split('\n').map(JSON.parse);
+  assert.ok(!audit.some((e) => e.event === 'elicitation' || (e.tool === 'batch' && e.event === 'executed')));
+});
+
+test('B7 external screenshot revocation is rechecked at delivery inside result validation', async (t) => {
+  memoryTransport(t);
+  const { a, calls, paths } = await fixture(t);
+  const work = assert.rejects(a.callTool('batch', batch(tap, sleep(150), imageStep)), unknown);
+  await until(() => calls().length === 1);
+  writePolicyAtomic(paths.policyPath, { version: 1, apps: { [app_id]: { access: 'interactive', screenshot: false } } });
+  await work;
+  assert.equal((await status(a)).executorState, 'CLOSED');
+});
+
+test('B8 user interruption clears queued batch jobs and stays terminal for this connection', async (t) => {
+  memoryTransport(t);
+  const { a, calls, launches } = await fixture(t, { config: { modeByTool: { batch: 'user_interrupted' } } });
+  const stopped = { code: 'USER_INTERRUPTED', clearsQueue: true };
+  await Promise.all([assert.rejects(a.callTool('batch', batch(tap, ax)), stopped),
+    assert.rejects(inspect(a), stopped), assert.rejects(a.callTool('batch', batch(tap)), stopped)]);
+  await assert.rejects(inspect(a), stopped);
+  assert.equal((await status(a)).queueDepth, 0);
+  assert.deepEqual(calls(), ['batch']);
+  assert.equal(launches.length, 1);
+});
+
+test('B9 batch redacts verified clicks and keys on the wire and keeps only count in audit', async (t) => {
+  memoryTransport(t);
+  const secret = 'private-汉字-123';
+  const { a, paths, calls } = await fixture(t, { config: { diff: 'visible ' + secret } });
+  const args = batch({ action: 'type_text', text: secret }, { ...tap, verify: true },
+    { action: 'press_key', key: 'enter', verify: true });
+  const result = await a.callTool('batch', args);
+  assert.deepEqual(result.results.slice(1).map((item) => item.observedDiff), ['visible [redacted]', 'visible [redacted]']);
+  const audit = fs.readFileSync(paths.auditLogPath, 'utf8');
+  assert.ok(!audit.includes(secret));
+  assert.equal(audit.trim().split('\n').map(JSON.parse).find((e) => e.event === 'executed').stepCount, 3);
+  assert.deepEqual(calls(), ['batch']);
+});
+
+test('B10 single and batch screenshots exclude each other and free the slot after delivery', async (t) => {
+  memoryTransport(t);
+  const { a, b, calls } = await fixture(t, { config: { delayMs: 100 } });
+  const image = a.callTool('batch', batch(imageStep));
+  await until(() => calls().length === 1);
+  await assert.rejects(b.callTool('screenshot', target), { code: 'QUEUE_FULL' });
+  assert.equal((await image).image.byteLength, 4);
+  const next = b.callTool('screenshot', target);
+  await until(() => calls().length === 2);
+  await assert.rejects(a.callTool('batch', batch(tap, imageStep)), { code: 'QUEUE_FULL' });
+  assert.equal((await next).byteLength, 4);
+  assert.deepEqual(calls(), ['batch', 'screenshot']);
+});
+
+test('batch deadline includes queued time, startup, reset and the minimum sleep reserve', async (t) => {
+  memoryTransport(t);
+  const { a, b, calls, frames, runtimes } = await fixture(t, {
+    config: { delayMs: 240, resetDelay: 220 }, options: { timeoutMs: 1500 },
+  });
+  await assert.rejects(a.callTool('batch', batch(sleep(501), tap)), { code: 'TIMEOUT' });
+  assert.equal(runtimes.length, 0);
+  const busy = inspect(a);
+  await until(() => calls().length === 1);
+  await assert.rejects(a.callTool('batch', batch(sleep(400), tap)), { code: 'TIMEOUT' });
+  await busy;
+  await assert.rejects(b.callTool('batch', batch(sleep(400), tap)), { code: 'TIMEOUT' });
+  assert.deepEqual(calls(), ['inspect_app']);
+  assert.equal(frames.filter((f) => f.params?.tool === 'js_reset').length, 1);
+  const result = await a.callTool('batch', batch(ax));
+  assert.ok(result.snapshotId);
+  assert.ok(frames.findLast((f) => f.params?.tool === 'js').params.arguments.timeout_ms < 1400);
+  await assert.rejects(b.callTool('batch', { ...batch({ action: 'click', element_index: 1 }),
+    snapshot_id: result.snapshotId }), { code: 'STALE_SNAPSHOT' });
+});
+
+test('batch deadline aborts a stalled handshake with no REPL dispatch', async (t) => {
+  memoryTransport(t);
+  const { a, calls, runtimes } = await fixture(t, { config: { hangAt: 'initialize' }, options: { timeoutMs: 1150 } });
+  await assert.rejects(a.callTool('batch', batch(tap)), { code: 'TIMEOUT' });
+  assert.deepEqual(calls(), []);
+  assert.equal(runtimes[0].state, 'CLOSED');
+});
+
+for (const cause of ['timeout', 'disconnect']) {
+  test('B10 slow image reader frees the shared slot on ' + cause, { timeout: 6000 }, async (t) => {
+    const { paths, b, calls } = await fixture(t, {
+      options: { imageWriteTimeoutMs: 500 }, config: { imageBytes: 2 * 1024 * 1024 },
+    });
+    const slow = net.connect(paths.socketPath);
+    t.after(() => slow.destroy());
+    await once(slow, 'connect');
+    slow.pause();
+    slow.write(JSON.stringify({ id: 1, method: 'tool.call', params: {
+      tool: 'batch', args: batch(imageStep),
+    } }) + '\n');
+    await until(async () => calls().length === 1 && (await status(b)).executorState === 'READY');
+    await assert.rejects(b.callTool('screenshot', target), { code: 'QUEUE_FULL' });
+    if (cause === 'disconnect') slow.destroy();
+    else {
+      await delay(650);
+      const closed = new Promise((resolve) => slow.once('close', resolve));
+      slow.on('error', () => {});
+      slow.resume();
+      await closed;
+    }
+    await until(async () => (await status(b)).executorState === 'CLOSED');
+    assert.equal((await b.callTool('screenshot', target)).byteLength, 2 * 1024 * 1024);
+  });
+}
+
+for (const cause of ['timeout', 'disconnect']) {
+  test('B10 memory transport releases a backpressured image on ' + cause, { timeout: 5000 }, async (t) => {
+    let first;
+    memoryTransport(t, (peer) => { first ??= peer; });
+    const { paths, b, calls } = await fixture(t, {
+      options: { imageWriteTimeoutMs: 350 }, config: { imageBytes: 512 * 1024 },
+    });
+    const slow = net.connect(paths.socketPath);
+    slow.on('error', () => {});
+    t.after(() => slow.destroy());
+    slow.write(JSON.stringify({ id: 1, method: 'tool.call', params: { tool: 'batch', args: batch(imageStep) } }) + '\n');
+    await until(() => first.writableLength > 0);
+    await assert.rejects(b.callTool('screenshot', target), { code: 'QUEUE_FULL' });
+    if (cause === 'disconnect') slow.destroy();
+    await until(() => first.destroyed);
+    assert.equal((await b.callTool('screenshot', target)).byteLength, 512 * 1024);
+    assert.deepEqual(calls(), ['batch', 'screenshot']);
+  });
+}

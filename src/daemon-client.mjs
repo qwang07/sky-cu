@@ -3,7 +3,32 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { resolvePaths, verifySocketPathSafety } from './paths.mjs';
-import { ErrorCodeSchema, SkyCuError } from './protocol.mjs';
+import { analyzeBatch, ErrorCodeSchema, parseToolArgs, SkyCuError, writeTools } from './protocol.mjs';
+
+export function readLines(socket, limit, receive, close = () => socket.destroy()) {
+  let parts = [];
+  let bytes = 0;
+  socket.on('data', (chunk) => {
+    let start = 0;
+    while (start < chunk.length && !socket.destroyed) {
+      const end = chunk.indexOf(10, start);
+      const part = chunk.subarray(start, end < 0 ? chunk.length : end);
+      bytes += part.length;
+      if (bytes > limit) return close();
+      parts.push(part);
+      if (end < 0) break;
+      const line = Buffer.concat(parts, bytes);
+      parts = [];
+      bytes = 0;
+      start = end + 1;
+      try {
+        receive(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(line)));
+      } catch {
+        return close();
+      }
+    }
+  });
+}
 
 export function daemonSocketPath(paths, channel) {
   return channel === 'admin' ? path.join(paths.runtimeDir, 'admin.sock') : paths.socketPath;
@@ -37,10 +62,14 @@ export class DaemonClient {
   #pending = new Map();
   #nextId = 1;
   #closed = false;
-  #buffer = '';
+  #maxMessageBytes;
 
-  constructor({ paths = resolvePaths(), channel = 'tool', clientName, clientPid = process.pid } = {}) {
+  constructor({
+    paths = resolvePaths(), channel = 'tool', clientName, clientPid = process.pid, maxMessageBytes = 32 * 1024 * 1024,
+  } = {}) {
     if (!['admin', 'tool'].includes(channel)) throw new SkyCuError('INVALID_PARAMS');
+    if (!Number.isSafeInteger(maxMessageBytes) || maxMessageBytes < 1) throw new SkyCuError('INVALID_PARAMS');
+    this.#maxMessageBytes = maxMessageBytes;
     this.#channel = channel;
     this.#metadata = { clientName, clientPid };
     this.#path = daemonSocketPath(paths, channel);
@@ -57,28 +86,15 @@ export class DaemonClient {
     verifySocketPathSafety(this.#path);
     if (this.#socket) return;
     const socket = this.#socket = net.connect(this.#path);
-    socket.setEncoding('utf8');
-    socket.on('data', (chunk) => {
-      this.#buffer += chunk;
-      let end;
-      while ((end = this.#buffer.indexOf('\n')) >= 0) {
-        const line = this.#buffer.slice(0, end);
-        this.#buffer = this.#buffer.slice(end + 1);
-        try {
-          const { id, result, error } = JSON.parse(line);
-          const request = this.#pending.get(id);
-          if (!request) continue;
-          if (performance.now() >= request.deadline) request.abort();
-          else if (error) {
-            const code = ErrorCodeSchema.parse(error.code);
-            request.finish(new SkyCuError(code, error.message === 'screenshot_too_large' ? error.message : code));
-          } else request.finish(null, result);
-        } catch {
-          return this.close();
-        }
-      }
-      if (this.#buffer.length > 32 * 1024 * 1024) this.close();
-    });
+    readLines(socket, this.#maxMessageBytes, ({ id, result, error }) => {
+      const request = this.#pending.get(id);
+      if (!request) return;
+      if (performance.now() >= request.deadline) request.abort();
+      else if (error) {
+        const code = ErrorCodeSchema.parse(error.code);
+        request.finish(new SkyCuError(code, error.message === 'screenshot_too_large' ? error.message : code));
+      } else request.finish(null, result);
+    }, () => this.close());
     for (const event of ['error', 'end', 'close']) socket.once(event, () => this.close());
   }
 
@@ -89,9 +105,10 @@ export class DaemonClient {
     if (signal?.aborted) throw new SkyCuError('TIMEOUT');
     const deadline = performance.now() + timeoutMs;
     const id = this.#nextId++;
+    const uncertain = channel === 'tool' && (params.tool === 'batch'
+      ? analyzeBatch(parseToolArgs('batch', params.args)).isWrite : writeTools.includes(params.tool));
     const line = this.#frame(id, method, params);
     this.#connect();
-    const uncertain = channel === 'tool' && ['click', 'press_key', 'type_text', 'scroll'].includes(params.tool);
     return new Promise((resolve, reject) => {
       const finish = (error, result) => {
         if (!this.#pending.delete(id)) return;
@@ -124,7 +141,6 @@ export class DaemonClient {
   close() {
     this.#closed = true;
     this.#socket?.destroy();
-    this.#buffer = '';
     for (const { finish, uncertain } of this.#pending.values()) {
       finish(new SkyCuError(uncertain ? 'OUTCOME_UNKNOWN' : 'INTERNAL_ERROR'));
     }

@@ -101,13 +101,13 @@
         },
         {
           "n": 2,
-          "mark": "~",
+          "mark": "x",
           "title": "V2-D2 受限结构化 batch 工具全栈实现与单测（GPT Astra）",
           "acceptance": "protocol.mjs 新增 batch 契约与唯一纯函数 analyzeBatch；policy/elicitation/audit 支持 batch 交集与 stepCount；runtime.mjs 新增 validateResult 内部验证钩子与保守不确定写保护；atomic.mjs 合并 runAtomic 支持 batch、REPL binding 严格校验、跨步脱敏与字节预算；daemon/daemon-client/mcp 支持在途热撤权、超时预算、慢消费者单图限流、逐帧字节上限、原生图像拆分与 0.2.0 打包更新；B1–B11 全部测试通过。"
         },
         {
           "n": 3,
-          "mark": " ",
+          "mark": "~",
           "title": "V2-D3 构建、全量回归与真机端到端验收（Gemini 4 Neon）",
           "acceptance": "沙箱外 npm run build && npm test 全量通过；独立临时 SKY_CU_HOME 真机验收覆盖计算器 batch 性能对比、TextEdit 多步输入与剪贴板守恒、release 清理 run-<uuid> 且历史哨兵保留、在途热撤权与单图限流，记录 docs/verification/v0.2-real-device-report.md 且零残留/零修改宿主配置。"
         }
@@ -115,10 +115,10 @@
     }
   ],
   "run": {
-    "id": "aeb3d62b-7064-4ef0-9fc1-25333c145072",
+    "id": "821b6de7-048b-4af1-8497-659d287f2106",
     "owner": "17351776-0f27-4471-873c-972b9ce221de",
     "goal": 2,
-    "task": 2,
+    "task": 3,
     "status": "running",
     "updates": {},
     "receipts": [
@@ -177,9 +177,17 @@
         "summary": "V2-D1 完成：落地独立运行临时目录 run-<uuid>、run 级归属证明与安全清理，通过独立审查与 150/150 沙箱外单测。",
         "evidence": "GPT Sol 实现（基于回滚点 640b740）并经 verifier 只读审查 0 P0/P1/P2 通过；总指挥逐段核读 src/paths.mjs、src/codex/app-server.mjs、src/session/runtime.mjs 全量 diff，确认 src/release.mjs 与 ReleaseResultSchema 五字段未改；沙箱外 npm test 150/150 全绿（耗时 8.10s），覆盖 A1–A6（共享 cache/独立 state、历史哨兵保留、symlink/inode/mode 身份替换拦截与审计、spawn 前失败归属修复、QUARANTINED 不清理、重复 release 幂等与 IO 失败受控审计）。",
         "finishedAt": "2026-12-15T12:25:34.465Z"
+      },
+      {
+        "goal": 2,
+        "task": 2,
+        "runId": "aeb3d62b-7064-4ef0-9fc1-25333c145072",
+        "summary": "V2-D2 完成：落地受限结构化 batch 工具全栈实现（11 工具、analyzeBatch、validateResult 钩子、保守不确定写、在途热撤权、慢消费者单图限流、0.2.0 升级），通过独立审查与 196/196 沙箱外测试。",
+        "evidence": "GPT Astra 实现（基于回滚点 2ffdca9）并经 verifier 只读审查 0 P0/P1 通过（2 条极微 P2 备注因已 fail-closed 且按奥卡姆剃刀原则不采纳）；总指挥逐段核读 src/{protocol,policy,audit,codex/elicitation,session/runtime,tools/atomic,daemon,daemon-client,mcp}.mjs 及 package.json/README.md 全部 diff，确认 src/release.mjs 与 requiredCuaTools 零改动、零新增第三方依赖；沙箱外 npm run build（dist/sky-cu.mjs 1,290,250 bytes）与 npm test 196/196 全绿（耗时 17.71s），完整覆盖 A1–A6 与 B1–B11。",
+        "finishedAt": "2026-12-15T12:45:26.789Z"
       }
     ],
-    "startedAt": "2026-12-15T12:25:47.133Z",
+    "startedAt": "2026-12-15T12:45:48.239Z",
     "reason": ""
   },
   "drafts": {}

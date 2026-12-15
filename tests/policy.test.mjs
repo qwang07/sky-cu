@@ -260,3 +260,17 @@ test('policy set and remove are pure, and atomic writes replace a 0600 policy fi
   assert.deepEqual(showPolicy(loadPolicy(policyPath)), updated);
   assert.deepEqual(fs.readdirSync(path.dirname(policyPath)), ['policy.json']);
 });
+
+test('batch evaluates every required permission before Sky and elicitation, rejecting invalid lists', () => {
+  const policySnapshot = { ...policy, status: 'ready' };
+  const check = (appId, requiredTools, extra) => evaluateAccess({ policySnapshot, tool: 'batch', appId, requiredTools, ...extra });
+  for (const tools of [undefined, null, [], 'click', [null], ['click', 'sleep'], ['batch'], ['status'],
+    ['wait_for'], ['list_apps'], ['release'], ['js'], Array(1)]) assert.equal(check(interactive, tools).allowed, false);
+  assert.equal(check(unconfigured, ['inspect_app']).reason, 'not_configured');
+  assert.equal(check(denied, ['inspect_app']).reason, 'app_denied');
+  assert.equal(check(readOnly, ['inspect_app', 'scroll']).reason, 'interactive_required');
+  assert.equal(check(interactiveNoImage, ['press_key', 'screenshot'], { elicitationApproved: false }).reason, 'screenshot_denied');
+  assert.equal(check(readWithImage, ['screenshot', 'inspect_app']).allowed, true);
+  assert.equal(check(interactive, ['type_text'], { skyPolicyDecision: 'denied' }).reason, 'sky_policy_denied');
+  assert.equal(check(interactive, ['click'], { elicitationApproved: false }).errorCode, 'APPROVAL_REQUIRED');
+});

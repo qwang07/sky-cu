@@ -65,7 +65,7 @@ function operationFor(script) {
   // Recognize fixture operations by name. The fake never evaluates the script.
   if (script.startsWith('await (async function runAtomic(')) {
     const { tool, args } = JSON.parse(script.split('\n').at(-2));
-    return { tool, appId: args.app_id };
+    return { tool, appId: args.app_id, steps: args.steps };
   }
   if (/\b(?:listApps|list_apps)\s*\(/.test(script)) return 'listApps';
   if (/\b(?:getScreenshot|get_screenshot)\s*\(/.test(script)) return 'getScreenshot';
@@ -80,7 +80,18 @@ function toolResult(operation, config) {
     const output = (value) => textResult(JSON.stringify(value));
     if (operation.tool === 'list_apps') return output({ apps });
     if (!apps.some((app) => app.id === operation.appId && app.isRunning === true)) {
-      return output({ error: 'APP_NOT_RUNNING' });
+      return output({ error: 'APP_NOT_RUNNING', zeroWrites: true });
+    }
+    if (operation.tool === 'batch') {
+      const results = operation.steps.map(({ action, verify }) => ({
+        action, ...(verify && { diff: config.diff ?? 'AX diff' }),
+        ...(action === 'inspect_app' && { ax: config.getAppState ?? '0 Window: Calculator' }),
+      }));
+      const result = config.batchText === undefined ? output({ ok: true, results }) : textResult(config.batchText);
+      if (results.some((item) => item.action === 'screenshot') || config.extraImage) {
+        result.content.unshift(...toolResult('getScreenshot', config).content);
+      }
+      return result;
     }
     if (operation.tool === 'screenshot') return toolResult('getScreenshot', config);
     if (['inspect_app', 'wait_for'].includes(operation.tool)) {
@@ -91,7 +102,7 @@ function toolResult(operation, config) {
   let result;
   if (operation === 'getScreenshot') {
     result = { isError: false, content: [{
-      type: 'image', mimeType: 'image/jpeg', data: config.getScreenshot ?? '/9j/2Q==',
+      type: 'image', mimeType: 'image/jpeg', data: config.imageBytes ? Buffer.alloc(config.imageBytes).toString('base64') : config.getScreenshot ?? '/9j/2Q==',
     }] };
   } else {
     const fixture = operation === 'listApps'
@@ -156,6 +167,7 @@ function runServer(config, mode) {
     if (params.tool === 'turn_ended') return reply(id, textResult('{}'));
     if (params.tool === 'js_reset') {
       showIntro = true;
+      if (config.resetDelay) return setTimeout(() => reply(id, textResult('js kernel reset')), config.resetDelay);
       return reply(id, textResult('js kernel reset'));
     }
     if (params.tool !== 'js' || typeof params.arguments?.code !== 'string') {
@@ -163,8 +175,21 @@ function runServer(config, mode) {
     }
 
     const operation = operationFor(params.arguments.code);
-    switch (config.modeByTool?.[operation.tool] ?? mode) {
+    const currentMode = config.modeByTool?.[operation.tool] ?? mode;
+    if (operation.tool === 'batch' && config.stepLog) {
+      for (const { action } of operation.steps) {
+        if (action === 'sleep') break;
+        appendFileSync(config.stepLog, action + '\n');
+        if (currentMode === 'require_elicitation') break; // Pause before the second action.
+      }
+    }
+    switch (currentMode) {
       case 'normal':
+        if (operation.steps) {
+          const ms = operation.steps.reduce((sum, step) => sum + (step.ms ?? 0), config.delayMs ?? 0);
+          if (config.notifySleep) process.stderr.write('sleeping');
+          return setTimeout(() => replyWithToolOutput(id, operation), ms);
+        }
         if (config.delayMs) return setTimeout(() => replyWithToolOutput(id, operation), config.delayMs);
         return replyWithToolOutput(id, operation);
       case 'require_elicitation': {
@@ -182,6 +207,7 @@ function runServer(config, mode) {
         }
         return replyWithToolOutput(id, operation);
       }
+      case 'oversized_frame':
       case 'hang_and_late_write':
         if (config.lateWritePath) {
           // Keep the worker in this process group to reproduce a descendant surviving a parent-only kill.
@@ -189,6 +215,7 @@ function runServer(config, mode) {
             String(config.lateWriteDelayMs ?? 1500)], { stdio: 'ignore', env: {} }).unref();
           if (config.notifyWorker) process.stderr.write('worker_started');
         }
+        if (currentMode === 'oversized_frame') process.stdout.write('x'.repeat(65536));
         return;
       case 'user_interrupted':
         return reply(id, textResult(config.interruption === 'userIntervened'

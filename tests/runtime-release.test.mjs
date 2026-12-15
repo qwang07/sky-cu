@@ -552,3 +552,43 @@ test('idle EOF retires the current generation without another execute', async (t
   assert.ok(runtime.runtimeGeneration > generation);
   assert.deepEqual(states().slice(-3), ['DRAINING', 'RELEASING', 'CLOSED']);
 });
+
+test('batch metadata is checked and frozen, and validation runs before READY and executed', async (t) => {
+  const { runtime, client, events, frames } = fixture(t);
+  await runtime.start();
+  const args = { ...write, tool: 'batch', requiredTools: ['click'], stepCount: 2, validateResult: (result) => result };
+  for (const fields of [{ requiredTools: [] }, { requiredTools: ['batch'] }, { requiredTools: ['sleep'] },
+    { requiredTools: undefined }, { validateResult: undefined }, { isWrite: false }, { requiredTools: ['inspect_app'] }, { stepCount: 21 }]) {
+    await assert.rejects(runtime.execute({ ...args, ...fields }), { code: 'INVALID_PARAMS' });
+  }
+  assert.ok(!frames.some((f) => f.params?.tool === 'js'));
+  const original = client.callTool.bind(client);
+  client.callTool = (name, input, context) => {
+    if (name === 'js') {
+      assert.ok(Object.isFrozen(context.activeCall.requiredTools));
+      assert.deepEqual(context.activeCall.requiredTools, ['click']);
+    }
+    return original(name, input, context);
+  };
+  const work = runtime.execute({ ...args, validateResult(result) {
+    assert.equal(runtime.state, 'EXECUTING');
+    assert.equal(result.isError, false);
+    assert.ok(!events.some((event) => event.event === 'executed'));
+    return 'validated';
+  } });
+  args.requiredTools.push('screenshot');
+  assert.equal(await work, 'validated');
+  assert.equal(runtime.state, 'READY');
+  assert.equal(events.at(-1).stepCount, 2);
+  await runtime.release();
+});
+
+test('B6 a batch native timeout kills the group even without the daemon deadline timer', async (t) => {
+  const { runtime, signals, events } = fixture(t, 'hang_and_late_write');
+  await runtime.start();
+  await assert.rejects(runtime.execute({ ...write, tool: 'batch', requiredTools: ['click'], timeoutMs: 50,
+    stepCount: 1, validateResult: () => assert.fail('no response expected') }), { code: 'OUTCOME_UNKNOWN', retryable: false });
+  assert.equal(signals[0].signal, 'SIGKILL');
+  assert.equal(runtime.state, 'CLOSED');
+  assert.ok(!events.some((event) => event.event === 'executed'));
+});

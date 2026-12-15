@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  AdminRpcSchema, BundleIdSchema, createConnectionSessions, ERROR_CLASSIFICATIONS, FORBIDDEN_SHORTCUTS,
+  analyzeBatch, AdminRpcSchema, BundleIdSchema, createConnectionSessions, ERROR_CLASSIFICATIONS, FORBIDDEN_SHORTCUTS,
   parseDaemonRequest, parseToolArgs, ReleaseResultSchema, SkyCuError, ToolRpcSchema, ToolSchemas,
 } from '../src/protocol.mjs';
 
@@ -15,6 +15,7 @@ const valid = {
   type_text: { ...target, text: '测试', element_index: 0, snapshot_id: 'snapshot' },
   press_key: { ...target, key: 'shift+super+a' },
   scroll: { ...target, direction: 'up' },
+  batch: { ...target, steps: [{ action: 'inspect_app' }] },
   wait_for: { ...target, match },
   release: {},
   status: {},
@@ -32,6 +33,7 @@ const invalid = {
   type_text: [{ text: '' }, { text: 'a'.repeat(4001) }, { element_index: -1 }, { verify: 'true' }],
   press_key: [{ key: 'super++a' }, { key: 'shift+shift+a' }, { key: 'cmd+a' }, { key: 'f25' }, { key: ' super+a' }],
   scroll: [{ direction: 'diagonal' }, { pages: 0 }, { pages: 20.01 }, { element_index: 0 }],
+  batch: [{ steps: [] }, { steps: [{ action: 'batch' }] }, { requiredTools: ['inspect_app'] }],
   wait_for: [
     { interval_ms: 349 }, { interval_ms: 2001 }, { interval_ms: 500.5 }, { timeout_ms: 499 }, { timeout_ms: 30001 },
     { match: { kind: 'regex', pattern: 'a' } }, { match: { ...match, pattern: '' } },
@@ -41,7 +43,7 @@ const invalid = {
   status: [{ session_id: 'other' }, { sessionId: 'other' }],
 };
 
-test('all ten tool contracts accept valid input and reject invalid or unknown fields', () => {
+test('all eleven tool contracts accept valid input and reject invalid or unknown fields', () => {
   assert.deepEqual(Object.keys(ToolSchemas), Object.keys(valid));
   for (const [tool, params] of Object.entries(valid)) {
     const schema = ToolSchemas[tool];
@@ -188,5 +190,47 @@ test('release results distinguish clean, residual and unknown observations', () 
   for (const override of [{ observation: 'done' }, { reason: undefined }, { processExited: 'true' }, { extra: true },
     ...['', 'raw error', 'raw\nerror', 'trailing-newline\n', 'a'.repeat(129)].map((reason) => ({ reason }))]) {
     assert.equal(ReleaseResultSchema.safeParse({ ...summary, observation: 'unknown', ...override }).success, false);
+  }
+});
+
+test('batch analysis shares exact bounds, ordered permissions and write count with validation', () => {
+  const text = (text) => ({ action: 'type_text', text });
+  const sleep = (ms) => ({ action: 'sleep', ms });
+  const inspect = { action: 'inspect_app' };
+  const shot = { action: 'screenshot' };
+  const parse = (...steps) => parseToolArgs('batch', { ...target, steps });
+  const batch = parseToolArgs('batch', { ...target, snapshot_id: 'snap', steps: [
+    { action: 'click', element_index: 0 }, { ...text('a\r\n中文\t'), element_index: 1 },
+    sleep(2000), sleep(2000), sleep(1000), { action: 'click', x: 0, y: 0 }, shot, inspect,
+  ] });
+  const info = analyzeBatch(batch);
+  assert.ok(Object.isFrozen(info) && Object.isFrozen(info.requiredTools));
+  assert.deepEqual(info, { requiredTools: ['click', 'type_text', 'screenshot', 'inspect_app'],
+    isWrite: true, usesElementIndex: true, hasScreenshot: true, stepCount: 8, nativeOperationCount: 9, totalSleepMs: 5000 });
+  assert.equal(analyzeBatch(parse(inspect, sleep(10))).isWrite, false);
+  assert.equal(analyzeBatch(parse(text('\t'.repeat(64)))).nativeOperationCount, 64);
+  const limit = Array(4).fill(text('x'.repeat(4000)));
+  parse(...limit);
+  parse(inspect, ...Array(19).fill(sleep(10)));
+  for (const steps of [
+    [sleep(10)], [inspect, sleep(9)], [inspect, sleep(2001)], [inspect, sleep(2000), sleep(2000), sleep(1001)],
+    [inspect, inspect], [shot, shot], [...limit, text('y')], [text('\t'.repeat(65))], Array(21).fill(text('a')),
+    [{ action: 'click', x: 0 }], [{ action: 'scroll', y: 0, direction: 'down' }],
+    [{ action: 'click', element_index: 0 }], [{ ...inspect, app_id: target.app_id }], [{ ...shot, snapshot_id: 'id' }],
+    ...['batch', 'list_apps', 'wait_for', 'release', 'status', 'js'].map((action) => [{ action }]),
+  ]) assert.throws(() => parse(...steps), { code: 'INVALID_PARAMS' });
+  for (const step of [{ ...text('\t'.repeat(64)), element_index: 1 }, { action: 'click', x: 1, y: 1, element_index: 0 }]) {
+    assert.throws(() => parseToolArgs('batch', { ...target, snapshot_id: 'snap', steps: [step] }), { code: 'INVALID_PARAMS' });
+  }
+});
+
+test('B1/B2 reject late shortcuts and every index after snapshot-changing steps at RPC parsing', () => {
+  const indexed = { action: 'click', element_index: 1 };
+  const request = (...steps) => parseDaemonRequest('tool', { method: 'tool.call', id: 1,
+    params: { tool: 'batch', args: { ...target, snapshot_id: 'snap', steps } } });
+  assert.throws(() => request(indexed, { action: 'press_key', key: 'shift+Super+q' }), { code: 'FORBIDDEN_SHORTCUT' });
+  for (const step of [{ ...indexed, verify: true }, { action: 'scroll', direction: 'up' },
+    { action: 'inspect_app' }, { action: 'screenshot' }]) {
+    assert.throws(() => request(step, { action: 'sleep', ms: 10 }, indexed), { code: 'INVALID_PARAMS' });
   }
 });

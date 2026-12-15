@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { ensurePrivateDir } from './paths.mjs';
-import { AppAccessSchema, BundleIdSchema, ToolNameSchema } from './protocol.mjs';
+import { AppAccessSchema, BundleIdSchema, RequiredToolsSchema, ToolNameSchema, writeTools } from './protocol.mjs';
 
 export const AppPolicySchema = z.object({
   access: AppAccessSchema,
@@ -22,7 +22,6 @@ export const PolicySchema = z.object({
 
 const emptyApps = Object.freeze({});
 const globalTools = new Set(['list_apps', 'release', 'status']);
-const interactionTools = new Set(['click', 'type_text', 'press_key', 'scroll']);
 const privateReadFlags = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
 let policyVersion = 0;
 
@@ -88,7 +87,7 @@ function findAppRule(snapshot, appId) {
   return rule?.access === 'read-only' || rule?.access === 'interactive' || rule?.access === 'deny' ? rule : undefined;
 }
 
-export function evaluateAccess({ policySnapshot, tool, appId, skyPolicyDecision, elicitationApproved }) {
+export function evaluateAccess({ policySnapshot, tool, appId, requiredTools, skyPolicyDecision, elicitationApproved }) {
   if (!isValidSnapshot(policySnapshot)) {
     if (tool === 'release') return { allowed: true };
     return denied('POLICY_CORRUPT', 'policy_corrupt');
@@ -96,14 +95,18 @@ export function evaluateAccess({ policySnapshot, tool, appId, skyPolicyDecision,
   if (!ToolNameSchema.safeParse(tool).success) return denied('UNSUPPORTED_CAPABILITY', 'unsupported_tool');
 
   if (!globalTools.has(tool)) {
+    const actions = tool === 'batch' ? RequiredToolsSchema.safeParse(requiredTools).data : [tool];
+    if (!actions) return denied('POLICY_DENIED', 'invalid_required_tools');
     const rule = findAppRule(policySnapshot, appId);
     if (!rule) return denied('POLICY_DENIED', 'not_configured');
     if (rule.access === 'deny') return denied('POLICY_DENIED', 'app_denied');
-    if (interactionTools.has(tool) && rule.access !== 'interactive') {
-      return denied('POLICY_DENIED', 'interactive_required');
-    }
-    if (tool === 'screenshot' && (rule.screenshot ?? (rule.access === 'interactive')) !== true) {
-      return denied('POLICY_DENIED', 'screenshot_denied');
+    for (const action of actions) {
+      if (writeTools.includes(action) && rule.access !== 'interactive') {
+        return denied('POLICY_DENIED', 'interactive_required');
+      }
+      if (action === 'screenshot' && (rule.screenshot ?? (rule.access === 'interactive')) !== true) {
+        return denied('POLICY_DENIED', 'screenshot_denied');
+      }
     }
   }
   if (skyPolicyDecision !== undefined && skyPolicyDecision !== 'allowed') {
@@ -130,7 +133,9 @@ export function filterAllowedRunningApps(policySnapshot, rawApps) {
   });
 }
 
-export function evaluateElicitation({ policySnapshot, expectedBundleId, elicitationBundleId, tool, policyVersionAtDispatch }) {
+export function evaluateElicitation({
+  policySnapshot, expectedBundleId, elicitationBundleId, tool, requiredTools, policyVersionAtDispatch,
+}) {
   if (!isValidSnapshot(policySnapshot)) return { action: 'cancel', reason: 'policy_corrupt' };
   if (!Number.isInteger(policyVersionAtDispatch) || policyVersionAtDispatch < 1
     || policySnapshot.version !== policyVersionAtDispatch) {
@@ -140,7 +145,7 @@ export function evaluateElicitation({ policySnapshot, expectedBundleId, elicitat
     return { action: 'cancel', reason: 'bundle_id_mismatch' };
   }
   if (globalTools.has(tool)) return { action: 'cancel', reason: 'unexpected_elicitation' };
-  const access = evaluateAccess({ policySnapshot, tool, appId: expectedBundleId });
+  const access = evaluateAccess({ policySnapshot, tool, requiredTools, appId: expectedBundleId });
   if (!access.allowed) return { action: 'cancel', reason: access.reason };
   return { action: 'accept', content: {} };
 }
