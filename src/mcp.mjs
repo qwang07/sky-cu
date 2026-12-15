@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
+import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -31,11 +33,18 @@ const tools = Object.entries(ToolSchemas).map(([name, schema]) => ({
   inputSchema: z.toJSONSchema(schema, { io: 'input' }),
 }));
 
+function daemonEntryPath() {
+  const self = fileURLToPath(import.meta.url);
+  return path.basename(self) === 'mcp.mjs'
+    ? fileURLToPath(new URL('../bin/sky-cu.mjs', import.meta.url))
+    : self;
+}
+
 export async function ensureDaemonRunning(paths, signal) {
   const deadline = performance.now() + 5000;
   if (await isDaemonListening(paths, 'tool', { signal })) return;
   signal?.throwIfAborted();
-  const child = spawn(process.execPath, [process.argv[1], 'daemon'], { detached: true, stdio: 'ignore' });
+  const child = spawn(process.execPath, [daemonEntryPath(), 'daemon'], { detached: true, stdio: 'ignore' });
   let spawnFailed = false;
   child.once('error', () => { spawnFailed = true; });
   child.unref();
