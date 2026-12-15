@@ -30,13 +30,13 @@
       "tasks": [
         {
           "n": 1,
-          "mark": "~",
+          "mark": "x",
           "title": "D0 仓库初始化与 8 项运行时 Spike 验证（Gemini 4 Neon）",
           "acceptance": "仓库骨架、3 个依赖（@modelcontextprotocol/sdk/zod/esbuild）与 Milestone 就绪；docs/spikes/001-runtime-facts.md 完整记录 S1–S8 实测命令、版本矩阵、观察证据、未验证项与架构收敛结论，且无孤儿进程或菜单栏残留。"
         },
         {
           "n": 2,
-          "mark": " ",
+          "mark": "~",
           "title": "D1 权限交集引擎、协议契约、脱敏审计与 Fake App-Server（GPT Sol）",
           "acceptance": "无需启动真实 Sky，node --test 验证所有非法参数、越权、配置损坏/缺失全拒绝、权限交集、策略版本热撤销、错误码分类、审计字段白名单（无 UI/输入原文泄露）与审计写入失败阻断新写操作全部通过。"
         },
@@ -68,14 +68,23 @@
     }
   ],
   "run": {
-    "id": "b5e60cee-809e-4c3a-840e-8857db49e9cf",
+    "id": "832807b0-0ee2-40c1-ad2a-7f15de1b5f80",
     "owner": "278dc5eb-1ac0-4dc1-9c25-ad4931620183",
     "goal": 1,
-    "task": 1,
+    "task": 2,
     "status": "running",
     "updates": {},
-    "receipts": [],
-    "startedAt": "2026-12-15T07:43:12.915Z",
+    "receipts": [
+      {
+        "goal": 1,
+        "task": 1,
+        "runId": "b5e60cee-809e-4c3a-840e-8857db49e9cf",
+        "summary": "D0 完成：初始化 /Users/qwang/Documents/Projects/sky-cu 仓库骨架与 Milestone，完成 S1–S8 真机运行时验证并锁死 D1–D3 架构边界。",
+        "evidence": "commit 5c4ee6f（仓库骨架、3个直接依赖 @modelcontextprotocol/sdk@1.32.2 / zod@4.6.7 / esbuild@0.28.2、Milestone 建档）+ docs/spikes/001-runtime-facts.md 完整记录 S1–S8 实测输出（out-s1-s3.json ~ out-s8.json）、6个二进制 codesign --verify --strict (TeamIdentifier=2DC432GLL2)、7项未验证边界 U1–U7 与架构收敛裁决；verifier 独立复核确认零孤儿进程/零截图与光标残留/零污染 codex-cu-bridge。",
+        "finishedAt": "2026-12-15T07:57:37.228Z"
+      }
+    ],
+    "startedAt": "2026-12-15T07:57:49.416Z",
     "reason": ""
   },
   "drafts": {}
