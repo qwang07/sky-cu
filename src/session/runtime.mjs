@@ -113,6 +113,7 @@ export class SessionRuntime {
   };
 
   async start() {
+    const previousGeneration = this.#client.generation;
     this.#require('NEW');
     if (this.#client.busy) throw new SkyCuError('RUNTIME_QUARANTINED');
     this.#transition('STARTING');
@@ -129,8 +130,10 @@ export class SessionRuntime {
       this.#transition('READY');
       return { threadId, runtimeGeneration: this.#generation };
     } catch (cause) {
-      this.#childGeneration ??= this.#client.generation;
-      this.#threadId ??= this.#client.threadId;
+      if (this.#client.generation > previousGeneration) {
+        this.#childGeneration ??= this.#client.generation;
+        this.#threadId ??= this.#client.threadId;
+      }
       const error = cause instanceof SkyCuError ? cause : new SkyCuError('RUNTIME_INCOMPATIBLE');
       this.#record('start_failed', { errorCode: error.code });
       await this.release('start_failed');
@@ -236,13 +239,23 @@ export class SessionRuntime {
     this.#release = Promise.resolve().then(async () => {
       if (this.#starting) await this.#starting.catch(() => {});
       if (draining) this.#transition('RELEASING');
-      const ownsChild = this.#starting && this.#childGeneration === this.#client.generation;
+      const ownsChild = this.#childGeneration !== undefined && this.#childGeneration === this.#client.generation;
       const result = await executeProtocolRelease({
         client: ownsChild ? this.#client : undefined, threadId: this.#threadId, turnId: this.#turnId,
         touchedApps: [...this.#touched],
         reason, timeoutMs: draining ? 100 : 1000, ...this.#releaseOptions,
         terminateProcessGroup: ownsChild ? this.#releaseOptions.terminateProcessGroup : () => true,
       });
+      if (ownsChild && result.processExited === true) {
+        let cleanupFailed;
+        try {
+          const cleanup = this.#client.cleanupIsolatedTmp?.(this.#childGeneration);
+          cleanupFailed = cleanup?.cleaned === false && cleanup.reason !== 'not_eligible';
+        } catch {
+          cleanupFailed = true;
+        }
+        if (cleanupFailed) this.#record('tmp_cleanup_failed', { reason: 'cleanup_failed' });
+      }
       this.#client.off('fault', this.#onFault);
       this.#client.off('elicitation', this.#onElicitation);
       this.#record('release', { releaseSummary: result });

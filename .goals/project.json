@@ -95,13 +95,13 @@
       "tasks": [
         {
           "n": 1,
-          "mark": "~",
+          "mark": "x",
           "title": "V2-D1 独立运行临时目录、生命周期归属与安全清理（GPT Sol）",
           "acceptance": "paths.mjs 提供纯只读 verifyPrivateDir、createIsolatedRunTmpDir 与受控 removeIsolatedRunDir；app-server.mjs 每轮分配 run-<uuid> TMPDIR 且不清理历史目录、提供 cleanupIsolatedTmp(expectedGeneration)；runtime.mjs 修复复用客户端 spawn 前失败归属边界并在 ownsChild && processExited 后清理且失败受控审计；executeProtocolRelease 与 ReleaseResultSchema 五字段不变；A1–A6 全部单测通过。"
         },
         {
           "n": 2,
-          "mark": " ",
+          "mark": "~",
           "title": "V2-D2 受限结构化 batch 工具全栈实现与单测（GPT Astra）",
           "acceptance": "protocol.mjs 新增 batch 契约与唯一纯函数 analyzeBatch；policy/elicitation/audit 支持 batch 交集与 stepCount；runtime.mjs 新增 validateResult 内部验证钩子与保守不确定写保护；atomic.mjs 合并 runAtomic 支持 batch、REPL binding 严格校验、跨步脱敏与字节预算；daemon/daemon-client/mcp 支持在途热撤权、超时预算、慢消费者单图限流、逐帧字节上限、原生图像拆分与 0.2.0 打包更新；B1–B11 全部测试通过。"
         },
@@ -115,10 +115,10 @@
     }
   ],
   "run": {
-    "id": "52321d44-3687-4e30-9932-b4e93520a0c9",
+    "id": "aeb3d62b-7064-4ef0-9fc1-25333c145072",
     "owner": "17351776-0f27-4471-873c-972b9ce221de",
     "goal": 2,
-    "task": 1,
+    "task": 2,
     "status": "running",
     "updates": {},
     "receipts": [
@@ -169,9 +169,17 @@
         "summary": "D5 完成：全量 137/137 构建与测试、真机安全应用端到端链路、10 项故障注入与 2 项真机缺陷修复全部闭环验收，sky-cu MVP D0–D5 全部交付。",
         "evidence": "基于基线 commit 87f68f3（含 D5 真机发现并闭环修复的 2 项真实缺陷：20cbd26 macOS /tmp 别名规范化、87f68f3 二次启动清零受管隔离 config.toml），沙箱外 npm run build（dist/sky-cu.mjs 1,269,147 bytes）与 npm test 137/137 全通过；docs/verification/d5-real-device-report.md 完整记录真机计算器（3+5=8）、TextEdit（中文+ASCII type_text 与剪贴板哈希守恒）、U7 关音频启动、201 行 audit.jsonl 全白名单零泄露、双 MCP 客户端并发与 10 项故障注入实测及 4 项无人值守未验证项 M1–M4；verifier 独立交叉核验全部产物与零残留/零污染现状通过。",
         "finishedAt": "2026-12-15T10:46:13.332Z"
+      },
+      {
+        "goal": 2,
+        "task": 1,
+        "runId": "52321d44-3687-4e30-9932-b4e93520a0c9",
+        "summary": "V2-D1 完成：落地独立运行临时目录 run-<uuid>、run 级归属证明与安全清理，通过独立审查与 150/150 沙箱外单测。",
+        "evidence": "GPT Sol 实现（基于回滚点 640b740）并经 verifier 只读审查 0 P0/P1/P2 通过；总指挥逐段核读 src/paths.mjs、src/codex/app-server.mjs、src/session/runtime.mjs 全量 diff，确认 src/release.mjs 与 ReleaseResultSchema 五字段未改；沙箱外 npm test 150/150 全绿（耗时 8.10s），覆盖 A1–A6（共享 cache/独立 state、历史哨兵保留、symlink/inode/mode 身份替换拦截与审计、spawn 前失败归属修复、QUARANTINED 不清理、重复 release 幂等与 IO 失败受控审计）。",
+        "finishedAt": "2026-12-15T12:25:34.465Z"
       }
     ],
-    "startedAt": "2026-12-15T12:11:55.277Z",
+    "startedAt": "2026-12-15T12:25:47.133Z",
     "reason": ""
   },
   "drafts": {}

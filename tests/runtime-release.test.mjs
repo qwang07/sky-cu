@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { setImmediate as nextTick, setTimeout as delay } from 'node:timers/promises';
+import { createAuditLog } from '../src/audit.mjs';
+import { createIsolatedRunTmpDir, resolvePaths } from '../src/paths.mjs';
 import { observeSkyResiduals } from '../src/platform/macos/observe.mjs';
 import { ReleaseResultSchema } from '../src/protocol.mjs';
 import { executeProtocolRelease } from '../src/release.mjs';
@@ -54,6 +56,156 @@ test('single flight, normal state transitions, matching metadata and idempotent 
   });
   assert.doesNotMatch(JSON.stringify(events), /private_click|Calculator/);
   assert.equal(events.find((e) => e.event === 'release').releaseSummary.processExited, true);
+});
+
+test('A1/A2: sessions with shared cache and separate state preserve the other run and historical files', async (t) => {
+  const a = fakeClient(t);
+  const b = fakeClient(t);
+  Object.assign(b.paths, resolvePaths({
+    SKY_CU_HOME: b.root, SKY_CU_CACHE_DIR: a.paths.cacheDir, SKY_CU_STATE_DIR: b.paths.stateDir,
+  }));
+  assert.equal(a.paths.cacheDir, b.paths.cacheDir);
+  assert.notEqual(a.paths.stateDir, b.paths.stateDir);
+  const historical = createIsolatedRunTmpDir(path.join(a.paths.isolatedCodexHome, 'tmp'));
+  const sentinels = [path.join(historical.path, 'history'), path.join(path.dirname(historical.path), 'sentinel')];
+  for (const file of sentinels) fs.writeFileSync(file, 'historical');
+  const originalInodes = sentinels.map((file) => fs.statSync(file).ino);
+  const checkHistory = () => {
+    assert.equal(fs.statSync(historical.path).ino, historical.ino);
+    assert.deepEqual(sentinels.map((file) => fs.statSync(file).ino), originalInodes);
+    for (const file of sentinels) assert.equal(fs.readFileSync(file, 'utf8'), 'historical');
+  };
+  const runtimeFor = ({ client, paths }) => new SessionRuntime({
+    client, auditLog: createAuditLog(paths.auditLogPath), getPolicySnapshot: () => policy, observeFn: () => clean,
+  });
+  const first = runtimeFor(a);
+  const second = runtimeFor(b);
+  await first.start();
+  const firstTmp = a.launches[0].env.TMPDIR;
+  const firstFile = path.join(firstTmp, 'first');
+  fs.writeFileSync(firstFile, 'a');
+  await second.start();
+  const secondTmp = b.launches[0].env.TMPDIR;
+  assert.notEqual(firstTmp, secondTmp);
+  assert.equal(path.dirname(firstTmp), path.dirname(secondTmp));
+  assert.equal(fs.readFileSync(firstFile, 'utf8'), 'a');
+  const secondFile = path.join(secondTmp, 'second');
+  fs.writeFileSync(secondFile, 'b');
+  checkHistory();
+
+  assert.equal((await first.release()).processExited, true);
+  assert.equal(fs.existsSync(firstTmp), false);
+  assert.equal(fs.readFileSync(secondFile, 'utf8'), 'b');
+  assert.equal((await second.execute(read)).isError, false);
+  checkHistory();
+  assert.equal((await second.release()).processExited, true);
+  assert.equal(fs.existsSync(secondTmp), false);
+  checkHistory();
+});
+
+test('A3: replaced run directories are preserved and audited without filesystem details', async (t) => {
+  for (const change of ['symlink', 'inode', 'mode']) {
+    await t.test(change, async (t) => {
+      const { client, paths, root, launches } = fakeClient(t);
+      const runtime = new SessionRuntime({
+        client, auditLog: createAuditLog(paths.auditLogPath), observeFn: () => clean,
+      });
+      await runtime.start();
+      const tmp = launches[0].env.TMPDIR;
+      const outside = path.join(root, 'private-original');
+      const original = change === 'mode' ? tmp : outside;
+      const sentinel = 'private-sentinel';
+      fs.writeFileSync(path.join(tmp, sentinel), 'keep');
+      if (change === 'mode') {
+        fs.chmodSync(tmp, 0o750);
+      } else {
+        fs.renameSync(tmp, outside);
+        if (change === 'symlink') fs.symlinkSync(outside, tmp, 'dir');
+        else {
+          fs.mkdirSync(tmp, { mode: 0o700 });
+          fs.writeFileSync(path.join(tmp, sentinel), 'replacement');
+        }
+      }
+
+      assert.deepEqual(await runtime.release(), { protocolEnded: true, processExited: true, ...clean });
+      assert.equal(runtime.state, 'CLOSED');
+      assert.equal(fs.readFileSync(path.join(original, sentinel), 'utf8'), 'keep');
+      if (change === 'symlink') assert.equal(fs.lstatSync(tmp).isSymbolicLink(), true);
+      if (change === 'inode') assert.equal(fs.readFileSync(path.join(tmp, sentinel), 'utf8'), 'replacement');
+      if (change === 'mode') assert.equal(fs.statSync(tmp).mode & 0o7777, 0o750);
+      const audit = fs.readFileSync(paths.auditLogPath, 'utf8');
+      const events = audit.trim().split('\n').map((line) => JSON.parse(line));
+      const failures = events.filter(({ event }) => event === 'tmp_cleanup_failed');
+      assert.equal(failures.length, 1);
+      assert.deepEqual(failures[0], {
+        ts: failures[0].ts, event: 'tmp_cleanup_failed', sessionId: events[0].sessionId, reason: 'cleanup_failed',
+      });
+      assert.doesNotMatch(audit, /private-original|private-sentinel|run-|directory_identity_changed|directory_not_private/);
+    });
+  }
+});
+
+test('A4: a pre-spawn inspection failure leaves the previous session in charge of its run', async (t) => {
+  let inspectionFails = false;
+  const { client, paths, launches } = fakeClient(t, 'normal', {}, {
+    inspectRuntime: async () => {
+      if (inspectionFails) throw new Error('inspection failed');
+      return { compatible: true, paths, codexPath: '/fake/codex', cuaRepl: { command: '/fake/node_repl', env: {} } };
+    },
+  });
+  const cleanup = t.mock.method(client, 'cleanupIsolatedTmp');
+  const createRuntime = () => new SessionRuntime({ client, auditLog: { record() {} }, observeFn: () => clean });
+  const previous = createRuntime();
+  const { threadId } = await previous.start();
+  const generation = client.generation;
+  assert.equal(await client.terminateProcessGroup(), true);
+  const tmp = launches[0].env.TMPDIR;
+  const sentinel = path.join(tmp, 'previous-session');
+  fs.writeFileSync(sentinel, 'keep');
+  inspectionFails = true;
+
+  const next = createRuntime();
+  await assert.rejects(next.start(), { code: 'RUNTIME_INCOMPATIBLE' });
+  assert.equal(next.state, 'CLOSED');
+  assert.equal(next.threadId, undefined);
+  assert.equal(client.generation, generation);
+  assert.equal(client.threadId, threadId);
+  assert.deepEqual(fs.readdirSync(path.dirname(tmp)), [path.basename(tmp)]);
+  assert.equal(fs.readFileSync(sentinel, 'utf8'), 'keep');
+  await next.release();
+  assert.equal(launches.length, 1);
+  assert.equal(cleanup.mock.callCount(), 0);
+  assert.equal((await previous.release()).processExited, true);
+  assert.equal(fs.existsSync(tmp), false);
+});
+
+test('A6: an I/O failure during cleanup is audited once and release still closes', async (t) => {
+  const { client, runtime, launches, events } = fixture(t);
+  const cleanup = t.mock.method(client, 'cleanupIsolatedTmp');
+  await runtime.start();
+  const tmp = launches[0].env.TMPDIR;
+  for (const file of ['first', 'second']) fs.writeFileSync(path.join(tmp, file), 'test');
+  const unlinkSync = fs.unlinkSync;
+  let attempts = 0;
+  t.mock.method(fs, 'unlinkSync', (file) => {
+    if (path.dirname(file) === tmp && ++attempts === 2) {
+      throw Object.assign(new Error(`private I/O detail: ${file}`), { code: 'EIO' });
+    }
+    return unlinkSync(file);
+  });
+
+  const release = runtime.release();
+  assert.equal(runtime.release(), release);
+  assert.deepEqual(await release, { protocolEnded: true, processExited: true, ...clean });
+  assert.equal(runtime.state, 'CLOSED');
+  assert.equal(runtime.release(), release);
+  assert.equal(cleanup.mock.callCount(), 1);
+  assert.deepEqual(client.cleanupIsolatedTmp(client.generation), { cleaned: false, reason: 'not_eligible' });
+  assert.equal(attempts, 2);
+  assert.equal(fs.readdirSync(tmp).length, 1);
+  assert.deepEqual(events.filter(({ event }) => event === 'tmp_cleanup_failed'), [
+    { event: 'tmp_cleanup_failed', sessionId: events[0].sessionId, reason: 'cleanup_failed' },
+  ]);
 });
 
 test('policy blocks before dispatch even when the service would skip elicitation', async (t) => {
@@ -125,17 +277,24 @@ test('explicit release cancels a write and immediately closes admission while dr
   await pending;
 });
 
-test('unconfirmed group exit quarantines the runtime despite protocol success', async (t) => {
-  const { client, runtime } = fixture(t, 'hang_and_late_write', {}, {
+test('A5: unconfirmed group exit quarantines the runtime and preserves TMPDIR despite protocol success', async (t) => {
+  const { client, runtime, launches, events } = fixture(t, 'hang_and_late_write', {}, {
     terminateProcessGroup: async () => {
       await client.terminateProcessGroup();
       return false;
     },
   });
+  const cleanup = t.mock.method(client, 'cleanupIsolatedTmp');
   await runtime.start();
+  const tmp = launches[0].env.TMPDIR;
+  const sentinel = path.join(tmp, 'in-use');
+  fs.writeFileSync(sentinel, 'keep');
   await assert.rejects(runtime.execute({ ...write, timeoutMs: 10 }), { code: 'OUTCOME_UNKNOWN' });
   assert.equal(runtime.state, 'QUARANTINED');
   assert.deepEqual(await runtime.release(), { protocolEnded: true, processExited: false, ...clean });
+  assert.equal(fs.readFileSync(sentinel, 'utf8'), 'keep');
+  assert.equal(cleanup.mock.callCount(), 0);
+  assert.equal(events.some(({ event }) => event === 'tmp_cleanup_failed'), false);
   for (const task of [read, write]) await assert.rejects(runtime.execute(task), { code: 'RUNTIME_QUARANTINED' });
   await assert.rejects(runtime.start(), { code: 'RUNTIME_QUARANTINED' });
 });
@@ -288,11 +447,13 @@ test('external cancellation drains an in-flight write without replay', async (t)
 });
 
 test('a release racing startup prevents READY and retires that child', async (t) => {
-  const { runtime, states, launches } = fixture(t);
+  const { client, runtime, states, launches, paths } = fixture(t);
   const startup = assert.rejects(runtime.start(), { code: 'INTERNAL_ERROR' });
   assert.equal((await runtime.release()).processExited, true);
   await startup;
   assert.equal(launches.length, 0);
+  assert.equal(client.generation, 0);
+  assert.equal(fs.existsSync(path.join(paths.isolatedCodexHome, 'tmp')), false);
   assert.deepEqual(states(), ['STARTING', 'DRAINING', 'RELEASING', 'CLOSED']);
 });
 
@@ -311,6 +472,7 @@ for (const hangAt of ['initialize', 'thread/start', 'mcpServerStatus/list']) {
     await startup;
     assert.deepEqual(signals[0], { pid: group, signal: 'SIGKILL' });
     assert.throws(() => process.kill(group, 0), { code: 'ESRCH' });
+    assert.equal(fs.existsSync(launches[0].env.TMPDIR), false);
     assert.deepEqual(states(), ['STARTING', 'DRAINING', 'RELEASING', 'CLOSED']);
   });
 }

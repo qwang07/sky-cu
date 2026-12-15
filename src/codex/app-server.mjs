@@ -3,7 +3,8 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { ensurePrivateDir } from '../paths.mjs';
+import pkg from '../../package.json' with { type: 'json' };
+import { createIsolatedRunTmpDir, ensurePrivateDir, removeIsolatedRunDir } from '../paths.mjs';
 import { SkyCuError } from '../protocol.mjs';
 import { buildCuaRepl, inspectCodexRuntime, RUNTIME_COMPAT_MATRIX, validateCuaTools } from './compat.mjs';
 import { handleElicitationRequest } from './elicitation.mjs';
@@ -31,11 +32,9 @@ export function toml(value) {
 
 function launchOptions({ paths, cuaRepl }, env) {
   const { isolatedCodexHome, isolatedWorkDir } = paths;
-  const tmpDir = path.join(isolatedCodexHome, 'tmp');
-  for (const dir of [isolatedCodexHome, isolatedWorkDir, tmpDir]) ensurePrivateDir(dir);
+  for (const dir of [isolatedCodexHome, isolatedWorkDir]) ensurePrivateDir(dir);
   const home = fs.realpathSync(isolatedCodexHome);
   const cwd = fs.realpathSync(isolatedWorkDir);
-  const tmp = fs.realpathSync(tmpDir);
   const fd = fs.openSync(path.join(home, 'config.toml'),
     fs.constants.O_CREAT | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o600);
   try {
@@ -48,7 +47,7 @@ function launchOptions({ paths, cuaRepl }, env) {
   } finally {
     fs.closeSync(fd);
   }
-  const clean = { CODEX_HOME: home, TMPDIR: tmp };
+  const clean = { CODEX_HOME: home };
   for (const key of envKeys) if (typeof env[key] === 'string') clean[key] = env[key];
   const server = buildCuaRepl(cuaRepl, { ...paths, isolatedCodexHome: home, isolatedWorkDir: cwd }, env.HOME || undefined);
   const config = [
@@ -57,9 +56,12 @@ function launchOptions({ paths, cuaRepl }, env) {
     ...['apps', 'plugins', 'hooks', 'memories', 'shell_tool', 'multi_agent'].map((key) => 'features.' + key + '=false'),
     'mcp_servers=' + toml({ cua_repl: server }),
   ];
+  const tmpRunDir = createIsolatedRunTmpDir(path.join(home, 'tmp'));
+  clean.TMPDIR = tmpRunDir.path;
   return {
     args: [...config.flatMap((item) => ['-c', item]), 'app-server'],
     options: { detached: true, cwd, env: clean, stdio: ['pipe', 'pipe', 'pipe'] },
+    tmpRunDir,
   };
 }
 
@@ -127,18 +129,25 @@ export class CodexAppServerClient extends EventEmitter {
   async start({ signal } = {}) {
     if (this.busy) throw new SkyCuError('RUNTIME_QUARANTINED');
     this.#starting = true;
+    let tmpRunDir;
+    let run;
     try {
       const { inspectRuntime, spawnImpl, env, disableAudio } = this.#options;
       signal?.throwIfAborted();
       const report = await inspectRuntime({ env, disableAudio, signal });
       signal?.throwIfAborted();
       if (report.compatible !== true) throw new SkyCuError('RUNTIME_INCOMPATIBLE');
-      const { args, options } = launchOptions(report, env);
+      const launch = launchOptions(report, env);
+      const { args, options } = launch;
+      tmpRunDir = launch.tmpRunDir;
+      signal?.throwIfAborted();
       const child = spawnImpl(report.codexPath, args, options);
-      const run = this.#run = {
-        child, generation: ++this.#generation, pending: new Map(), dirty: false, draining: false,
+      run = this.#run = {
+        child, generation: this.#generation + 1, pending: new Map(), dirty: false, draining: false,
+        tmpRunDir, tmpCleaned: false,
         stderr: Buffer.alloc(0), parts: [], bytes: 0,
       };
+      this.#generation = run.generation;
       const disconnect = () => this.#fail(run, 'INTERNAL_ERROR', 'disconnected');
       for (const stream of [child, child.stdin, child.stdout, child.stderr]) stream.on('error', disconnect);
       child.once('exit', disconnect);
@@ -150,7 +159,7 @@ export class CodexAppServerClient extends EventEmitter {
         }
       });
       const init = await this.request('initialize', {
-        clientInfo: { name: 'sky-cu', version: '0.1.0' }, capabilities: { experimentalApi: true },
+        clientInfo: { name: 'sky-cu', version: pkg.version }, capabilities: { experimentalApi: true },
       }, 15000, { signal });
       if (init?.codexHome !== options.env.CODEX_HOME) throw new SkyCuError('RUNTIME_INCOMPATIBLE');
       this.notify('initialized');
@@ -178,11 +187,25 @@ export class CodexAppServerClient extends EventEmitter {
         return { threadId: run.threadId, generation: run.generation, tools: status.data[0].tools };
       }
     } catch (error) {
-      await this.terminateProcessGroup({ force: signal?.aborted });
+      if (run) await this.terminateProcessGroup({ force: signal?.aborted });
+      else if (tmpRunDir) removeIsolatedRunDir(tmpRunDir);
       if (signal?.aborted) throw new SkyCuError('INTERNAL_ERROR');
       throw error instanceof SkyCuError ? error : new SkyCuError('RUNTIME_INCOMPATIBLE');
     } finally {
       this.#starting = false;
+    }
+  }
+
+  cleanupIsolatedTmp(expectedGeneration) {
+    const run = this.#run;
+    if (this.busy || !run || run.generation !== expectedGeneration || run.exited !== true || !run.tmpRunDir || run.tmpCleaned) {
+      return { cleaned: false, reason: 'not_eligible' };
+    }
+    run.tmpCleaned = true;
+    try {
+      return removeIsolatedRunDir(run.tmpRunDir);
+    } catch {
+      return { cleaned: false, reason: 'cleanup_failed' };
     }
   }
 

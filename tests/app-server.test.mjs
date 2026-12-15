@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import pkg from '../package.json' with { type: 'json' };
 import { CodexAppServerClient, toml } from '../src/codex/app-server.mjs';
 import { validateCuaTools } from '../src/codex/compat.mjs';
 import { fakeClient } from './helpers/runtime-fixture.mjs';
@@ -13,6 +14,7 @@ for (const jsonrpc of [false, true]) {
     assert.equal(generation, 1);
     assert.equal(client.threadId, threadId);
     assert.deepEqual(frames.map((f) => f.method), ['initialize', 'initialized', 'thread/start', 'mcpServerStatus/list']);
+    assert.equal(frames[0].params.clientInfo.version, pkg.version);
     assert.equal(frames[2].params.approvalPolicy.granular.mcp_elicitations, true);
     const { command, args, env, cwd, detached, child } = launches[0];
     assert.equal(command, '/fake/codex');
@@ -20,6 +22,9 @@ for (const jsonrpc of [false, true]) {
     assert.equal(cwd, fs.realpathSync(paths.isolatedWorkDir));
     assert.deepEqual(Object.keys(env).sort(), ['CODEX_HOME', 'HOME', 'LANG', 'LC_ALL', 'PATH', 'TMPDIR', 'USER']);
     assert.equal(env.CODEX_HOME, fs.realpathSync(paths.isolatedCodexHome));
+    assert.equal(path.dirname(env.TMPDIR), path.join(env.CODEX_HOME, 'tmp'));
+    assert.match(path.basename(env.TMPDIR), /^run-[0-9a-f-]{36}$/);
+    assert.equal(fs.statSync(env.TMPDIR).mode & 0o7777, 0o700);
     assert.equal(fs.statSync(env.CODEX_HOME).mode & 0o777, 0o700);
     const config = fs.statSync(path.join(env.CODEX_HOME, 'config.toml'));
     assert.equal(config.mode & 0o777, 0o600);
@@ -53,9 +58,16 @@ for (const jsonrpc of [false, true]) {
     assert.equal(frames.at(-1).params.arguments.timeout_ms, 420);
     tools.js.inputSchema.properties.timeout_ms.minimum = 0;
     assert.throws(() => validateCuaTools({ data: [{ name: 'cua_repl', tools }] }), { code: 'RUNTIME_INCOMPATIBLE' });
+    const notEligible = { cleaned: false, reason: 'not_eligible' };
+    assert.deepEqual(client.cleanupIsolatedTmp(generation), notEligible);
     assert.equal(await client.terminateProcessGroup(), true);
     assert.deepEqual(signals[0], { pid: -child.pid, signal: 'SIGTERM' });
     assert.throws(() => process.kill(-child.pid, 0), { code: 'ESRCH' });
+    assert.deepEqual(client.cleanupIsolatedTmp(generation + 1), notEligible);
+    assert.equal(fs.existsSync(env.TMPDIR), true);
+    assert.deepEqual(client.cleanupIsolatedTmp(generation), { cleaned: true, reason: 'cleaned' });
+    assert.equal(fs.existsSync(env.TMPDIR), false);
+    assert.deepEqual(client.cleanupIsolatedTmp(generation), notEligible);
   });
 }
 
@@ -109,12 +121,31 @@ test('handshake uses canonical launch paths under the macOS /tmp alias', { skip:
   const home = path.join(canonicalRoot, 'codex-home');
   const work = path.join(canonicalRoot, 'work');
   assert.equal(env.CODEX_HOME, home);
-  assert.equal(env.TMPDIR, path.join(home, 'tmp'));
+  assert.equal(path.dirname(env.TMPDIR), path.join(home, 'tmp'));
+  assert.match(path.basename(env.TMPDIR), /^run-[0-9a-f-]{36}$/);
   assert.equal(cwd, work);
   assert.equal(frames.find((frame) => frame.method === 'thread/start').params.cwd, work);
   const mcp = args.find((arg) => arg.startsWith('mcp_servers='));
   assert.ok(mcp.includes('CODEX_HOME = ' + JSON.stringify(home)));
   assert.ok(mcp.includes('cwd = ' + JSON.stringify(work)));
+});
+
+test('a synchronous spawn failure discards the unbound TMPDIR without creating a generation', async (t) => {
+  let tmp;
+  let tmpExisted;
+  const { client, paths } = fakeClient(t, 'normal', {}, {
+    spawnImpl(_command, _args, { env }) {
+      tmp = env.TMPDIR;
+      tmpExisted = fs.statSync(tmp).isDirectory();
+      throw new Error('spawn failed');
+    },
+  });
+  await assert.rejects(client.start(), { code: 'RUNTIME_INCOMPATIBLE' });
+  assert.equal(client.generation, 0);
+  assert.equal(client.threadId, undefined);
+  assert.equal(tmpExisted, true);
+  assert.equal(fs.existsSync(tmp), false);
+  assert.deepEqual(fs.readdirSync(path.join(paths.isolatedCodexHome, 'tmp')), []);
 });
 
 test('TOML skips undefined properties at any depth, escapes strings and preserves nested values', () => {
