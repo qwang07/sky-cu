@@ -209,6 +209,10 @@ function runServer(config, mode) {
       return;
     }
     if (id === undefined || method === undefined) return;
+    if (method === config.hangAt) {
+      process.stderr.write(method);
+      return;
+    }
 
     switch (method) {
       case 'initialize':

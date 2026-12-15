@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { CodexAppServerClient, toml } from '../src/codex/app-server.mjs';
+import { validateCuaTools } from '../src/codex/compat.mjs';
+import { fakeClient } from './helpers/runtime-fixture.mjs';
+
+for (const jsonrpc of [false, true]) {
+  test('handshake, discovery, JS and isolation with jsonrpc=' + jsonrpc, async (t) => {
+    const { client, launches, paths, frames, signals } = fakeClient(t, 'normal', { jsonrpc });
+    const { threadId, generation, tools } = await client.start();
+    assert.equal(generation, 1);
+    assert.equal(client.threadId, threadId);
+    assert.deepEqual(frames.map((f) => f.method), ['initialize', 'initialized', 'thread/start', 'mcpServerStatus/list']);
+    assert.equal(frames[2].params.approvalPolicy.granular.mcp_elicitations, true);
+    const { command, args, env, cwd, detached, child } = launches[0];
+    assert.equal(command, '/fake/codex');
+    assert.equal(detached, true);
+    assert.equal(cwd, paths.isolatedWorkDir);
+    assert.deepEqual(Object.keys(env).sort(), ['CODEX_HOME', 'HOME', 'LANG', 'LC_ALL', 'PATH', 'TMPDIR', 'USER']);
+    assert.equal(env.CODEX_HOME, paths.isolatedCodexHome);
+    assert.equal(fs.statSync(env.CODEX_HOME).mode & 0o777, 0o700);
+    const config = fs.statSync(path.join(env.CODEX_HOME, 'config.toml'));
+    assert.equal(config.mode & 0o777, 0o600);
+    assert.equal(config.size, 0);
+    assert.equal(args.at(-1), 'app-server');
+    for (const feature of ['apps', 'plugins', 'hooks', 'memories', 'shell_tool', 'multi_agent']) {
+      assert.ok(args.includes('features.' + feature + '=false'));
+    }
+    for (const option of ['model_provider="direct_disabled"', 'analytics.enabled=false', 'history.persistence="none"',
+      'plugins={}', 'thread_unload_delay_secs=0']) assert.ok(args.includes(option));
+    assert.match(args.join(' '), /127\.0\.0\.1:9\/v1.*requires_openai_auth = false/);
+    const index = args.findIndex((arg) => arg.startsWith('mcp_servers='));
+    assert.equal(args[index - 1], '-c');
+    const mcp = args[index];
+    assert.match(mcp, /^mcp_servers=\{ cua_repl = \{/);
+    assert.ok(mcp.includes('enabled_tools = ["js", "js_reset", "turn_ended"]'));
+    assert.ok(mcp.includes('startup_timeout_sec = 120'));
+    assert.ok(mcp.includes('omit_tools_from = ["code_mode", "deferred"]'));
+    assert.ok(mcp.includes('tools = { js = { output_token_limit = 25000 } }'));
+    assert.doesNotMatch(mcp, /js_add_node_module_dir|browser/);
+    const serverEnv = mcp.match(/\benv = \{ (.*?) \}/)[1];
+    assert.ok(serverEnv.includes('CODEX_HOME = ' + JSON.stringify(paths.isolatedCodexHome)));
+    assert.ok(serverEnv.split(', ').includes('HOME = ' + JSON.stringify(env.HOME)));
+    assert.ok(serverEnv.includes('CUA_REPL_ENABLED_SURFACES = "computer"'));
+    assert.ok(serverEnv.includes('NODE_REPL_UNTRUSTED_ENV_ALLOWLIST = "CUA_REPL_ENABLED_SURFACES"'));
+    assert.ok(serverEnv.includes('NODE_REPL_NATIVE_PIPE_CONNECT_TIMEOUT_MS = "1000"'));
+    assert.doesNotMatch(args.join(' '), /never-pass|ambient/);
+    const result = await client.callTool('js', { code: 'cua.listApps()' }, { timeoutMs: 420 });
+    assert.equal(result.isError, false);
+    assert.equal(JSON.parse(result.content.at(-1).text)[0].isRunning, true);
+    assert.equal(frames.at(-1).params.arguments.timeout_ms, 420);
+    tools.js.inputSchema.properties.timeout_ms.minimum = 0;
+    assert.throws(() => validateCuaTools({ data: [{ name: 'cua_repl', tools }] }), { code: 'RUNTIME_INCOMPATIBLE' });
+    assert.equal(await client.terminateProcessGroup(), true);
+    assert.deepEqual(signals[0], { pid: -child.pid, signal: 'SIGTERM' });
+    assert.throws(() => process.kill(-child.pid, 0), { code: 'ESRCH' });
+  });
+}
+
+test('TOML skips undefined properties at any depth, escapes strings and preserves nested values', () => {
+  assert.equal(toml({
+    missing: undefined, 'key.with.dots': [{ omit: undefined, value: [3.5, false, true, 'a"\n\u007f'] }],
+  }), '{ "key.with.dots" = [{ value = [3.5, false, true, "a\\"\\n\\u007F"] }] }');
+});
+
+test('TOML explicitly rejects null and missing array entries', () => {
+  for (const value of [null, { nested: { value: null } }, [null]]) {
+    assert.throws(() => toml(value), /TOML cannot represent null/);
+  }
+  for (const value of [undefined, [1, undefined], Array(1)]) {
+    assert.throws(() => toml(value), /TOML cannot represent undefined/);
+  }
+});
+
+test('request and notification allowlists reject synchronously before spawn', () => {
+  const client = new CodexAppServerClient();
+  for (const method of ['turn/start', 'model/list', 'rpc/custom', 'initialized', 'mcpServer/tool/call']) {
+    assert.throws(() => client.request(method, {}), { code: 'UNSUPPORTED_CAPABILITY' });
+  }
+  for (const method of ['initialize', 'turn/start', 'model/call', 'other']) {
+    assert.throws(() => client.notify(method), { code: 'UNSUPPORTED_CAPABILITY' });
+  }
+});
+
+for (const modelEvent of ['turn/started', 'item/started']) {
+  test('breaker kills the group and rejects all pending calls on ' + modelEvent, async (t) => {
+    const { client, launches, signals } = fakeClient(t, 'unexpected_model_event', { modelEvent });
+    const faults = [];
+    client.on('fault', (event) => faults.push(event));
+    await client.start();
+    await Promise.all([client.callTool('js', { code: 'private' }), client.request('mcpServerStatus/list', {})]
+      .map((p) => assert.rejects(p, { code: 'RUNTIME_INCOMPATIBLE' })));
+    assert.equal(client.dirty, true);
+    assert.equal(faults[0].reason, 'unexpected_model_event');
+    assert.deepEqual(signals[0], { pid: -launches[0].child.pid, signal: 'SIGKILL' });
+    assert.equal(await client.terminateProcessGroup(), true);
+  });
+}
+
+test('startup refuses a foreign CODEX_HOME and oversized frames', async (t) => {
+  for (const { client } of [fakeClient(t, 'normal', { codexHome: '/ambient' }),
+    fakeClient(t, 'normal', {}, { maxLineBytes: 40 })]) {
+    await assert.rejects(client.start(), { code: 'RUNTIME_INCOMPATIBLE' });
+    assert.equal(await client.terminateProcessGroup(), true);
+  }
+});
+
+test('old generation events cannot interfere with the next child', async (t) => {
+  const { client, launches, frames } = fakeClient(t);
+  await client.start();
+  const old = launches[0].child;
+  assert.equal(await client.terminateProcessGroup(), true);
+  await client.start();
+  assert.equal(client.generation, 2);
+  const call = client.callTool('js', { code: 'cua.listApps()' });
+  const size = frames.length;
+  old.emit('exit', 1);
+  for (const frame of [{ id: frames.at(-1).id, result: 'old' }, { method: 'turn/start' },
+    { method: 'mcpServer/elicitation/request', id: 0 }]) {
+    old.stdout.emit('data', Buffer.from(JSON.stringify(frame) + '\n'));
+  }
+  assert.equal((await call).isError, false);
+  assert.equal(frames.length, size);
+  assert.equal(client.dirty, false);
+});
+
+test('grace expiry escalates to group SIGKILL and requires ESRCH to confirm exit', async (t) => {
+  for (const confirmed of [true, false]) {
+    const signals = [];
+    let forced = false;
+    const { client, launches } = fakeClient(t, 'normal', {}, {
+      graceMs: 25,
+      killImpl(pid, signal) {
+        if (signal) signals.push([pid, signal]);
+        // Simulate a surviving descendant after the real fake leader has been stopped.
+        if (signal === 'SIGTERM') return process.kill(pid, signal);
+        if (signal === 'SIGKILL') forced = true;
+        if (forced && confirmed) throw Object.assign(new Error(), { code: 'ESRCH' });
+        if (!confirmed) throw Object.assign(new Error(), { code: 'EPERM' });
+        return true;
+      },
+    });
+    await client.start();
+    const group = -launches[0].child.pid;
+    assert.equal(await client.terminateProcessGroup(), confirmed);
+    assert.deepEqual(signals, [[group, 'SIGTERM'], [group, 'SIGKILL']]);
+    if (!confirmed) await assert.rejects(client.start(), { code: 'RUNTIME_QUARANTINED' });
+  }
+});
+
+test('a fragmented oversized frame is rejected before the newline', async (t) => {
+  const { client, launches } = fakeClient(t, 'hang_and_late_write', {}, { maxLineBytes: 4096 });
+  await client.start();
+  const pending = assert.rejects(client.callTool('js', { code: 'read()' }), { code: 'RUNTIME_INCOMPATIBLE' });
+  const { stdout } = launches[0].child;
+  stdout.emit('data', Buffer.alloc(4096, 32));
+  assert.equal(client.dirty, false);
+  stdout.emit('data', Buffer.alloc(1, 32));
+  await pending;
+  assert.equal(client.dirty, true);
+});
