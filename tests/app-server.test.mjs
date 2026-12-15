@@ -17,9 +17,9 @@ for (const jsonrpc of [false, true]) {
     const { command, args, env, cwd, detached, child } = launches[0];
     assert.equal(command, '/fake/codex');
     assert.equal(detached, true);
-    assert.equal(cwd, paths.isolatedWorkDir);
+    assert.equal(cwd, fs.realpathSync(paths.isolatedWorkDir));
     assert.deepEqual(Object.keys(env).sort(), ['CODEX_HOME', 'HOME', 'LANG', 'LC_ALL', 'PATH', 'TMPDIR', 'USER']);
-    assert.equal(env.CODEX_HOME, paths.isolatedCodexHome);
+    assert.equal(env.CODEX_HOME, fs.realpathSync(paths.isolatedCodexHome));
     assert.equal(fs.statSync(env.CODEX_HOME).mode & 0o777, 0o700);
     const config = fs.statSync(path.join(env.CODEX_HOME, 'config.toml'));
     assert.equal(config.mode & 0o777, 0o600);
@@ -41,7 +41,7 @@ for (const jsonrpc of [false, true]) {
     assert.ok(mcp.includes('tools = { js = { output_token_limit = 25000 } }'));
     assert.doesNotMatch(mcp, /js_add_node_module_dir|browser/);
     const serverEnv = mcp.match(/\benv = \{ (.*?) \}/)[1];
-    assert.ok(serverEnv.includes('CODEX_HOME = ' + JSON.stringify(paths.isolatedCodexHome)));
+    assert.ok(serverEnv.includes('CODEX_HOME = ' + JSON.stringify(env.CODEX_HOME)));
     assert.ok(serverEnv.split(', ').includes('HOME = ' + JSON.stringify(env.HOME)));
     assert.ok(serverEnv.includes('CUA_REPL_ENABLED_SURFACES = "computer"'));
     assert.ok(serverEnv.includes('NODE_REPL_UNTRUSTED_ENV_ALLOWLIST = "CUA_REPL_ENABLED_SURFACES"'));
@@ -58,6 +58,29 @@ for (const jsonrpc of [false, true]) {
     assert.throws(() => process.kill(-child.pid, 0), { code: 'ESRCH' });
   });
 }
+
+test('handshake uses canonical launch paths under the macOS /tmp alias', { skip: process.platform !== 'darwin' }, async (t) => {
+  const root = fs.mkdtempSync('/tmp/sky-cu-alias-');
+  const { client, launches, paths, frames } = fakeClient(t);
+  t.after(() => fs.rmSync(root, { recursive: true }));
+  paths.isolatedCodexHome = path.join(root, 'codex-home');
+  paths.isolatedWorkDir = path.join(root, 'work');
+  const canonicalRoot = fs.realpathSync(root);
+  assert.notEqual(canonicalRoot, root);
+
+  const { threadId } = await client.start();
+  assert.ok(threadId);
+  const { env, cwd, args } = launches[0];
+  const home = path.join(canonicalRoot, 'codex-home');
+  const work = path.join(canonicalRoot, 'work');
+  assert.equal(env.CODEX_HOME, home);
+  assert.equal(env.TMPDIR, path.join(home, 'tmp'));
+  assert.equal(cwd, work);
+  assert.equal(frames.find((frame) => frame.method === 'thread/start').params.cwd, work);
+  const mcp = args.find((arg) => arg.startsWith('mcp_servers='));
+  assert.ok(mcp.includes('CODEX_HOME = ' + JSON.stringify(home)));
+  assert.ok(mcp.includes('cwd = ' + JSON.stringify(work)));
+});
 
 test('TOML skips undefined properties at any depth, escapes strings and preserves nested values', () => {
   assert.equal(toml({

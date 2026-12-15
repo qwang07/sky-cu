@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, realpathSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -238,7 +238,8 @@ function runServer(config, mode) {
         if (phase !== 'new') return error(id, -32600, 'Already initialized');
         phase = 'initializing';
         return reply(id, {
-          userAgent: 'sky-cu-fake/0.177.4', codexHome: config.codexHome ?? process.env.CODEX_HOME ?? '/fake/codex-home',
+          userAgent: 'sky-cu-fake/0.177.4',
+          codexHome: config.codexHome ?? (process.env.CODEX_HOME ? realpathSync(process.env.CODEX_HOME) : '/fake/codex-home'),
           platformFamily: 'unix', platformOs: 'macos',
         });
       case 'thread/start': {

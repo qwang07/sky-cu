@@ -30,9 +30,12 @@ export function toml(value) {
 }
 
 function launchOptions({ paths, cuaRepl }, env) {
-  const { isolatedCodexHome: home, isolatedWorkDir: cwd } = paths;
-  const tmp = path.join(home, 'tmp');
-  for (const dir of [home, cwd, tmp]) ensurePrivateDir(dir);
+  const { isolatedCodexHome, isolatedWorkDir } = paths;
+  const tmpDir = path.join(isolatedCodexHome, 'tmp');
+  for (const dir of [isolatedCodexHome, isolatedWorkDir, tmpDir]) ensurePrivateDir(dir);
+  const home = fs.realpathSync(isolatedCodexHome);
+  const cwd = fs.realpathSync(isolatedWorkDir);
+  const tmp = fs.realpathSync(tmpDir);
   const fd = fs.openSync(path.join(home, 'config.toml'),
     fs.constants.O_CREAT | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o600);
   try {
@@ -46,7 +49,7 @@ function launchOptions({ paths, cuaRepl }, env) {
   }
   const clean = { CODEX_HOME: home, TMPDIR: tmp };
   for (const key of envKeys) if (typeof env[key] === 'string') clean[key] = env[key];
-  const server = buildCuaRepl(cuaRepl, paths, env.HOME || undefined);
+  const server = buildCuaRepl(cuaRepl, { ...paths, isolatedCodexHome: home, isolatedWorkDir: cwd }, env.HOME || undefined);
   const config = [
     'model_provider="direct_disabled"', 'model="direct-disabled"', 'model_providers.direct_disabled=' + toml(provider),
     'thread_unload_delay_secs=0', 'analytics.enabled=false', 'history.persistence="none"', 'plugins={}',
