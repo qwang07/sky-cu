@@ -4,7 +4,7 @@
     {
       "id": 1,
       "title": "sky-cu MVP（自研 Codex Sky Computer Use 桥接服务）",
-      "status": "active",
+      "status": "done",
       "parent": null,
       "order": null,
       "split": "tasks",
@@ -60,7 +60,7 @@
         },
         {
           "n": 6,
-          "mark": "~",
+          "mark": "x",
           "title": "D5 真机端到端验收与 10 项故障注入（Gemini 4 Neon）",
           "acceptance": "在 Codex 沙箱外对安全测试应用（计算器/TextEdit，绝不碰企业微信）跑全套 build/单测与 10 项真机故障注入场景，逐项记录实测证据与未验证项，且未修改现有 codex-cu-bridge 配置。"
         }
@@ -72,7 +72,7 @@
     "owner": "278dc5eb-1ac0-4dc1-9c25-ad4931620183",
     "goal": 1,
     "task": 6,
-    "status": "running",
+    "status": "stopped",
     "updates": {},
     "receipts": [
       {
@@ -114,10 +114,18 @@
         "summary": "D4 完成：落地 MCP Stdio Server（10 原子工具、原生 image block、零 stdout 污染、stop 后自动恢复）、完整 CLI 与 esbuild 单文件打包 dist/sky-cu.mjs，并通过独立审查与 132/132 测试及本机 doctor 实测。",
         "evidence": "基于 D3 commit 69235c6 由 GPT Sol 实现并经 verifier 独立只读审查（挖出 P1-1 stop 后 MCP 无法恢复、P2-1 空连接 release 误拉起 daemon）→ Sol 修补并补全回归用例 → verifier 复审 0 P0/P1 通过；总指挥逐文件核读 src/{mcp,cli}.mjs、bin/sky-cu.mjs、scripts/build.mjs、README.md，沙箱外运行 npm run build（dist/sky-cu.mjs 1,268,909 bytes）+ npm test 132/132 全通过（0 fail，7.93s）+ ./dist/sky-cu.mjs --version (0.1.0) + ./dist/sky-cu.mjs doctor --json (compatible: true, 6 版本校验与三态观测正常)。",
         "finishedAt": "2026-12-15T09:29:20.435Z"
+      },
+      {
+        "goal": 1,
+        "task": 6,
+        "runId": "e6e5510b-2a96-45ce-8a2d-71005352d247",
+        "summary": "D5 完成：全量 137/137 构建与测试、真机安全应用端到端链路、10 项故障注入与 2 项真机缺陷修复全部闭环验收，sky-cu MVP D0–D5 全部交付。",
+        "evidence": "基于基线 commit 87f68f3（含 D5 真机发现并闭环修复的 2 项真实缺陷：20cbd26 macOS /tmp 别名规范化、87f68f3 二次启动清零受管隔离 config.toml），沙箱外 npm run build（dist/sky-cu.mjs 1,269,147 bytes）与 npm test 137/137 全通过；docs/verification/d5-real-device-report.md 完整记录真机计算器（3+5=8）、TextEdit（中文+ASCII type_text 与剪贴板哈希守恒）、U7 关音频启动、201 行 audit.jsonl 全白名单零泄露、双 MCP 客户端并发与 10 项故障注入实测及 4 项无人值守未验证项 M1–M4；verifier 独立交叉核验全部产物与零残留/零污染现状通过。",
+        "finishedAt": "2026-12-15T10:46:13.332Z"
       }
     ],
     "startedAt": "2026-12-15T09:30:00.395Z",
-    "reason": ""
+    "reason": "目标已验收完成"
   },
   "drafts": {}
 }
