@@ -1,0 +1,13 @@
+{
+  "name": "sky-cu",
+  "displayName": "Sky CU",
+  "description": "Local-first macOS Codex Sky Computer Use bridge over MCP — fail-closed per-app policy intersection, 11 structured tools (including restricted batch), in-memory native screenshots, ownership-verified release cleanup, and redacted audit logging.",
+  "version": "0.2.0",
+  "author": "qwang07",
+  "repository": "https://github.com/qwang07/sky-cu",
+  "suggestedPrompts": [
+    "检查 sky-cu 当前状态和已授权的运行中应用",
+    "用 sky-cu 查看已授权应用的界面结构",
+    "用 sky-cu 批量操作桌面应用并在完成后释放控制"
+  ]
+}

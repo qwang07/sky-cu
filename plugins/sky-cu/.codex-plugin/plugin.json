@@ -1,0 +1,62 @@
+{
+  "name": "sky-cu",
+  "version": "0.2.0",
+  "description": "Local-first macOS Codex Sky Computer Use bridge over MCP — fail-closed per-app policy intersection, 11 structured tools (including restricted batch), in-memory native screenshots, ownership-verified release cleanup, and redacted audit logging.",
+  "author": {
+    "name": "qwang07",
+    "url": "https://github.com/qwang07"
+  },
+  "homepage": "https://github.com/qwang07/sky-cu#readme",
+  "repository": "https://github.com/qwang07/sky-cu",
+  "license": "MIT",
+  "keywords": [
+    "macos",
+    "computer-use",
+    "sky",
+    "codex",
+    "mcp",
+    "gui-automation",
+    "accessibility"
+  ],
+  "skills": "./skills/",
+  "mcpServers": {
+    "sky-cu": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "--input-type=module",
+        "--eval",
+        "import { homedir } from 'node:os';\nimport { join } from 'node:path';\nimport { pathToFileURL } from 'node:url';\nconst [marketplace, plugin, version, ...args] = process.argv.slice(1);\nconst codexHome = process.env.CODEX_HOME || join(homedir(), '.codex');\nconst cli = join(codexHome, 'plugins', 'cache', marketplace, plugin, version, 'dist', 'sky-cu.mjs');\nconst { runCli } = await import(pathToFileURL(cli).href);\nawait runCli(args);",
+        "--",
+        "qwang07",
+        "sky-cu",
+        "0.2.0",
+        "mcp"
+      ],
+      "env_vars": [
+        "CODEX_HOME",
+        "SKY_CU_HOME",
+        "SKY_CU_CONFIG_DIR",
+        "SKY_CU_STATE_DIR",
+        "SKY_CU_CACHE_DIR"
+      ]
+    }
+  },
+  "interface": {
+    "displayName": "Sky CU",
+    "shortDescription": "Safe macOS Codex Sky Computer Use MCP bridge",
+    "longDescription": "Exposes 11 structured macOS desktop control tools (including restricted batch) over MCP with fail-closed per-app policy intersection, in-memory native screenshots, ownership-verified release cleanup, and redacted JSONL audit logging. Requires macOS, Node.js 22.5+, and Codex CLI.",
+    "developerName": "qwang07",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/qwang07/sky-cu#readme",
+    "defaultPrompt": [
+      "Check sky-cu status and list allowed running macOS apps",
+      "Inspect an authorized macOS app with sky-cu",
+      "Run a structured sky-cu batch sequence and release the session"
+    ]
+  }
+}

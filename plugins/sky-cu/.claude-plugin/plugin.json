@@ -1,0 +1,30 @@
+{
+  "name": "sky-cu",
+  "version": "0.2.0",
+  "description": "Local-first macOS Codex Sky Computer Use bridge over MCP — fail-closed per-app policy intersection, 11 structured tools (including restricted batch), in-memory native screenshots, ownership-verified release cleanup, and redacted audit logging.",
+  "author": {
+    "name": "qwang07",
+    "url": "https://github.com/qwang07"
+  },
+  "homepage": "https://github.com/qwang07/sky-cu#readme",
+  "repository": "https://github.com/qwang07/sky-cu",
+  "license": "MIT",
+  "keywords": [
+    "macos",
+    "computer-use",
+    "sky",
+    "codex",
+    "mcp",
+    "gui-automation",
+    "accessibility"
+  ],
+  "mcpServers": {
+    "sky-cu": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/dist/sky-cu.mjs",
+        "mcp"
+      ]
+    }
+  }
+}
