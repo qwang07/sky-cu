@@ -117,7 +117,7 @@ function startMcp(t, env) {
       protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name, version: '1.0' },
     });
     assert.equal(result.protocolVersion, LATEST_PROTOCOL_VERSION);
-    assert.deepEqual(result.serverInfo, { name: 'sky-cu', version: '0.2.1' });
+    assert.deepEqual(result.serverInfo, { name: 'sky-cu', version: '0.2.2' });
     assert.deepEqual(result.capabilities, { tools: {} });
     send({ method: 'notifications/initialized' });
   }
@@ -238,8 +238,8 @@ test('bundled CLI handles help, version, offline commands and corrupt policy', {
   const { env, paths } = temporaryContext(t);
   assert.match(await cli(env, '--help'), /Usage: sky-cu/);
   assert.match(await cli(env, '-h'), /policy set/);
-  assert.equal((await cli(env, '--version')).trim(), '0.2.1');
-  assert.equal((await exec(bundle, ['-v'], { env, timeout: 8000 })).stdout.trim(), '0.2.1');
+  assert.equal((await cli(env, '--version')).trim(), '0.2.2');
+  assert.equal((await exec(bundle, ['-v'], { env, timeout: 8000 })).stdout.trim(), '0.2.2');
   const { policyVersion, ...status } = await cliJson(env, 'status');
   assert.ok(policyVersion > 0);
   assert.deepEqual(status, { running: false, policyStatus: 'missing',

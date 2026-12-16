@@ -14,7 +14,7 @@ permissions:
 jobs:
   build:
     if: github.event_name != 'push' || !github.event.deleted
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     timeout-minutes: 10
     outputs:
       version: ${{ steps.version.outputs.value }}
@@ -51,7 +51,7 @@ jobs:
           node --check "$package/dist/sky-cu.mjs"
           test "$(node "$package/dist/sky-cu.mjs" --version)" = "$RELEASE_VERSION"
           test -s "$package/skills/sky-cu/SKILL.md"
-          tar -czf "$RUNNER_TEMP/sky-cu-plugin.tar.gz" -C "$RUNNER_TEMP" sky-cu
+          COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/sky-cu-plugin.tar.gz" -C "$RUNNER_TEMP" sky-cu
       - uses: actions/upload-artifact@v6
         with:
           name: sky-cu-plugin

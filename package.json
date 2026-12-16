@@ -1,6 +1,6 @@
 {
   "name": "sky-cu",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "license": "MIT",
   "description": "Local-first macOS Codex Sky Computer Use bridge with strict policy intersection and MCP server.",
   "type": "module",
