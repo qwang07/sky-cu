@@ -2,6 +2,13 @@
 
 `sky-cu` 在 macOS 上通过本地 MCP 接入 Codex Sky Computer Use。工具连接与管理连接使用分开的 Unix Socket。`sky-cu` 使用独立的策略、审计日志和 Codex 运行目录。它可与现有 `codex-cu-bridge` 并行部署，两者各自管理进程与配置。
 
+## 平台支持
+
+`sky-cu` 当前仅支持 macOS（`darwin`）。非 macOS 环境启动时返回 `RUNTIME_INCOMPATIBLE`。
+
+- 运行时依赖 macOS 版 Codex CLI、OpenAI 签名的 `unified-computer-use` 插件、`SkyComputerUseService`、Unix Socket 和 macOS 原生观测接口。
+- Windows 适配未实现，也未验证。需先在安装 Windows 版 Codex 与 Computer Use 的主机上实测运行时路径、代码签名和 `@oai/sky` 接口后再规划实现。
+
 ## 权限与运行边界
 
 - 每次操作都受 `sky-cu` 应用策略、Sky 权限和适用的会话审批共同约束。`list_apps` 只显示已授权且正在运行的应用。
