@@ -7,6 +7,9 @@
   "bin": {
     "sky-cu": "./bin/sky-cu.mjs"
   },
+  "os": [
+    "darwin"
+  ],
   "engines": {
     "node": ">=22.5.0"
   },
