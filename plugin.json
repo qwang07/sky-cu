@@ -2,7 +2,7 @@
   "name": "sky-cu",
   "displayName": "Sky CU",
   "description": "Local-first macOS Codex Sky Computer Use bridge over MCP — fail-closed per-app policy intersection, 11 structured tools (including restricted batch), in-memory native screenshots, ownership-verified release cleanup, and redacted audit logging.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "author": "qwang07",
   "repository": "https://github.com/qwang07/sky-cu",
   "suggestedPrompts": [

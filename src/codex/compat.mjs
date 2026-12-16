@@ -7,9 +7,9 @@ import { resolvePaths } from '../paths.mjs';
 import { SkyCuError } from '../protocol.mjs';
 
 export const RUNTIME_COMPAT_MATRIX = Object.freeze({
-  codexCli: '0.177.x',
-  unifiedComputerUsePlugin: '26.1209.x',
-  skyService: '26.1209.x',
+  codexCli: '>=0.177.0 <1.0.0',
+  unifiedComputerUsePlugin: '>=26.1209.0',
+  skyService: '>=26.1209.0',
   oaiCua: '0.2.x',
   oaiSky: '0.8.x',
   openaiTeamId: '2DC432GLL2',
@@ -88,9 +88,54 @@ export async function verifyBinarySignature(binaryPath, expectedTeamId, {
   }
 }
 
+const numericTuplePattern = /^(\d+)\.(\d+)\.(\d+)$/;
+const semverPrereleasePattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+
+function parseNumericTuple(version) {
+  if (typeof version !== 'string') return null;
+  const match = numericTuplePattern.exec(version);
+  if (!match) return null;
+  const tuple = match.slice(1).map(Number);
+  return tuple.every(Number.isSafeInteger) ? tuple : null;
+}
+
+function compareTuples(a, b) {
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+}
+
+const versionMatchers = {
+  codexCli(version) {
+    if (typeof version !== 'string') return false;
+    const match = semverPrereleasePattern.exec(version);
+    if (!match) return false;
+    const tuple = match.slice(1, 4).map(Number);
+    if (!tuple.every(Number.isSafeInteger) || tuple[0] !== 0) return false;
+    const cmp = compareTuples(tuple, [0, 177, 0]);
+    return cmp > 0 || (cmp === 0 && !match[4]);
+  },
+  unifiedComputerUsePlugin(version) {
+    const tuple = parseNumericTuple(version);
+    return tuple !== null && compareTuples(tuple, [26, 1209, 0]) >= 0;
+  },
+  skyService(version) {
+    const tuple = parseNumericTuple(version);
+    return tuple !== null && compareTuples(tuple, [26, 1209, 0]) >= 0;
+  },
+  oaiCua(version) {
+    const tuple = parseNumericTuple(version);
+    return tuple !== null && tuple[0] === 0 && tuple[1] === 2;
+  },
+  oaiSky(version) {
+    const tuple = parseNumericTuple(version);
+    return tuple !== null && tuple[0] === 0 && tuple[1] === 8;
+  },
+};
+
 function checkVersion(key, version) {
-  if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)
-    || version.replace(/\d+$/, 'x') !== RUNTIME_COMPAT_MATRIX[key]) incompatible(key);
+  if (!versionMatchers[key]?.(version)) incompatible(key);
   return version;
 }
 
@@ -105,8 +150,8 @@ export async function inspectCodexRuntime({
   const root = path.join(home, '.codex/plugins/cache/openai-bundled/unified-computer-use');
   const readJson = (file) => JSON.parse(fsImpl.readFileSync(file, 'utf8'));
   try {
-    const latest = fsImpl.readdirSync(root).filter((name) => /^\d+\.\d+\.\d+$/.test(name))
-      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
+    const latest = fsImpl.readdirSync(root).filter((name) => parseNumericTuple(name) !== null)
+      .sort((a, b) => compareTuples(parseNumericTuple(a), parseNumericTuple(b))).at(-1);
     const versions = { unifiedComputerUsePlugin: checkVersion('unifiedComputerUsePlugin', latest) };
     const pluginPath = path.join(root, latest, '.mcp.json');
     const official = readJson(pluginPath).mcpServers.cua_repl;

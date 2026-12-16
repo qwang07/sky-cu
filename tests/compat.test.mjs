@@ -16,13 +16,14 @@ function fixture(overrides = {}) {
   const fsImpl = {
     readdirSync(dir) {
       assert.equal(dir, '/fixture/.codex/plugins/cache/openai-bundled/unified-computer-use');
-      return ['26.1209.9', '.DS_Store', overrides.plugin ?? '26.1209.41427'];
+      return overrides.plugins ?? ['26.1209.9', '.DS_Store', overrides.plugin ?? '26.1209.41427'];
     },
     readFileSync(file) {
       reads.push(file);
       if (file === '/canonical/vendor/modules/@oai/cua/package.json') return JSON.stringify({ version: overrides.cua ?? '0.2.9' });
       if (file === '/canonical/vendor/modules/@oai/sky/package.json') return JSON.stringify({ version: overrides.sky ?? '0.8.5' });
-      if (overrides.missing || !file.endsWith('/26.1209.41427/.mcp.json')) throw new Error('unexpected file');
+      const expectedPlugin = overrides.expectedPlugin ?? overrides.plugin ?? '26.1209.41427';
+      if (overrides.missing || !file.endsWith(`/${expectedPlugin}/.mcp.json`)) throw new Error('unexpected file');
       return JSON.stringify({ mcpServers: { cua_repl: {
         command: '/vendor/node_repl', args: ['--require-browser-access'],
         enabled_tools: ['js', 'js_add_node_module_dir'], startup_timeout_sec: 120,
@@ -43,7 +44,12 @@ function fixture(overrides = {}) {
   };
   async function execFileImpl(file, args) {
     commands.push([file, ...args]);
-    if (args[0] === '--version') return { stdout: 'codex-cli ' + (overrides.cli ?? '0.177.4') + '\n' };
+    if (args[0] === '--version') {
+      const version = file === '/canonical/vendor/codex'
+        ? (overrides.bundledCli ?? overrides.cli ?? '0.177.4')
+        : (overrides.cli ?? '0.177.4');
+      return { stdout: 'codex-cli ' + version + '\n' };
+    }
     if (file === '/usr/bin/plutil') return { stdout: overrides.service ?? '26.1209.1002408' };
     if (args[0] === '--verify' && overrides.invalid) throw new Error('signature failed');
     if (args[0] === '--verify' && overrides.nonzero) return { status: 1 };
@@ -118,9 +124,52 @@ test('invalid or missing module paths fail before reading either package', async
   }
 });
 
+test('newer Codex CLI, prerelease bundled CLI, and CalVer plugin/service versions are accepted', async () => {
+  const { versions } = await inspectCodexRuntime(fixture({
+    plugins: ['26.1209.41427', '26.1212.41730'],
+    expectedPlugin: '26.1212.41730',
+    cli: '0.178.0',
+    bundledCli: '0.178.0-alpha.5',
+    service: '26.1214.1002552',
+    sky: '0.8.6',
+  }));
+  assert.equal(versions.unifiedComputerUsePlugin, '26.1212.41730');
+  assert.equal(versions.codexCli, '0.178.0');
+  assert.equal(versions.bundledCodex, '0.178.0-alpha.5');
+  assert.equal(versions.skyService, '26.1214.1002552');
+  assert.equal(versions.oaiSky, '0.8.6');
+
+  const nextYear = await inspectCodexRuntime(fixture({
+    plugins: ['26.1212.41730', '27.0105.100'],
+    expectedPlugin: '27.0105.100',
+    cli: '0.177.0',
+    bundledCli: '0.179.0-rc.1',
+    service: '27.0105.200',
+  }));
+  assert.equal(nextYear.versions.unifiedComputerUsePlugin, '27.0105.100');
+  assert.equal(nextYear.versions.codexCli, '0.177.0');
+  assert.equal(nextYear.versions.bundledCodex, '0.179.0-rc.1');
+  assert.equal(nextYear.versions.skyService, '27.0105.200');
+});
+
 test('missing plugin, drift, unsupported platform and invalid signatures fail closed', async () => {
-  for (const override of [{ missing: true }, { plugin: '26.1210.2' }, { cli: '0.178.1' }, { sky: '0.8.5-beta' },
-    { cua: '0.3.1' }, { service: '27.1209.123' }, { invalid: true }, { nonzero: true }, { team: team + 'x' }]) {
+  for (const override of [
+    { missing: true },
+    { plugins: ['26.1208.99999'], expectedPlugin: '26.1208.99999' },
+    { plugins: ['25.1212.41730'], expectedPlugin: '25.1212.41730' },
+    { cli: '0.176.9' },
+    { cli: '0.177.0-alpha.1' },
+    { bundledCli: '1.0.0' },
+    { bundledCli: '0.178.0-alpha..5' },
+    { sky: '0.8.5-beta' },
+    { sky: '0.9.0' },
+    { cua: '0.3.1' },
+    { service: '26.1208.1002408' },
+    { service: '26.1214.1002552-beta' },
+    { invalid: true },
+    { nonzero: true },
+    { team: team + 'x' },
+  ]) {
     const options = fixture(override);
     await assert.rejects(inspectCodexRuntime(options), { code: 'RUNTIME_INCOMPATIBLE' });
     assert.ok(options.reads.every((file) => !file.includes('config.toml')));
