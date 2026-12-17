@@ -39,7 +39,8 @@ export const KeySpecSchema = z.string().min(1).max(64).transform((value, ctx) =>
   const modifiers = new Set(normalizedModifiers);
   const canonical = [...modifierOrder.filter((modifier) => modifiers.has(modifier)), key].join('+');
 
-  if (modifiers.size !== normalizedModifiers.length || normalizedModifiers.some((modifier) => !modifierOrder.includes(modifier))) {
+  if (modifiers.size !== normalizedModifiers.length
+    || normalizedModifiers.some((modifier) => !modifierOrder.includes(modifier))) {
     ctx.addIssue({ code: 'custom', message: 'Invalid key modifiers' });
     return z.NEVER;
   }

@@ -199,10 +199,12 @@ test('type_text verification preserves single-digit AX indexes and redacts longe
 test('press_key blocks forbidden shortcuts, translates xdotool names, invalidates and verifies', async () => {
   const { run, calls, state } = fixture();
   await assert.rejects(run('press_key', { app_id, key: 'shift+super+3' }), { code: 'FORBIDDEN_SHORTCUT' });
+  await assert.rejects(run('press_key', { app_id, key: 'cmd+q' }), { code: 'FORBIDDEN_SHORTCUT' });
   assert.deepEqual(calls, []);
   const index = locator(await run('inspect_app'));
   for (const [key, value] of Object.entries({
     enter: 'Return', escape: 'Escape', backspace: 'BackSpace', tab: 'Tab', 'shift+left': 'shift+Left', up: 'Up',
+    'cmd+a': 'super+a', 'command+shift+a': 'super+shift+a',
   })) {
     state.ax = 'key diff: ' + key;
     const result = await run('press_key', { app_id, key, verify: true });
@@ -280,6 +282,7 @@ test('B1/B2 atomic validation refuses the entire batch before runtime entry', as
   let calls = 0;
   runtime.execute = () => { calls++; };
   await assert.rejects(run('batch', batchArgs(clickStep, { ...keyStep, key: 'shift+Super+q' })), { code: 'FORBIDDEN_SHORTCUT' });
+  await assert.rejects(run('batch', batchArgs(clickStep, { ...keyStep, key: 'CMD+q' })), { code: 'FORBIDDEN_SHORTCUT' });
   for (const step of [{ ...keyStep, verify: true }, { action: 'scroll', direction: 'left' }, inspectStep, shotStep]) {
     await assert.rejects(run('batch', { snapshot_id: 'snap', ...batchArgs(step, { action: 'click', element_index: 0 }) }),
       { code: 'INVALID_PARAMS' });

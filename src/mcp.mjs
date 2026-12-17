@@ -17,7 +17,7 @@ const descriptions = {
   screenshot: 'Return an image in memory. Screenshot permission is checked independently. Sky may use a temporary JPEG.',
   click: 'Click in an interactive app. An element_index requires its current snapshot_id.',
   type_text: 'Type text in an interactive app. An element_index requires its current snapshot_id.',
-  press_key: 'Press keys in an interactive app. Use ctrl, super (aliases cmd and command), alt, or shift, as in super+n. '
+  press_key: 'Press keys in an interactive app. Use ctrl, super (aliases cmd and command), alt, or shift, as in super+f. '
     + 'System shortcuts are blocked.',
   scroll: 'Scroll in an interactive app. An element_index requires its current snapshot_id.',
   batch: 'Run 1–20 steps in one app without rollback. Reuse snapshot_id only for static controls. '

@@ -13,7 +13,7 @@
 
 - 每次操作都受 `sky-cu` 应用策略、Sky 权限和适用的会话审批共同约束。`list_apps` 只显示已授权且正在运行的应用。
 - MCP 提供 `list_apps`、`inspect_app`、`screenshot`、`click`、`type_text`、`press_key`、`scroll`、`batch`、`wait_for`、`release`、`status` 共 11 个工具。
-- 用 `ctrl`、`super`（别名 `cmd`、`command`）、`alt` 或 `shift` 作为 `press_key` 的修饰键，例如 `super+n`。
+- 用 `ctrl`、`super`（别名 `cmd`、`command`）、`alt` 或 `shift` 作为 `press_key` 的修饰键，例如 `super+f`。
 - 守护进程在所有会话间串行执行 Sky 操作。用 `inspect_app` 取得 `snapshotId`。按元素索引操作时，将当前快照 ID 填入 `snapshot_id`。
 - `release` 只释放当前连接的会话。结果分别报告协议是否结束、进程是否退出与桌面观测状态。桌面观测有三态，分别是 `clean`、`residual_detected` 和 `unknown`。
   无可见软件光标且 Computer Use 菜单的宿主应用未运行时，桌面观测返回 `clean`，原因为 `menu_host_not_running`。

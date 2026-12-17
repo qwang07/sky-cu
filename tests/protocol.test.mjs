@@ -119,7 +119,7 @@ test('system shortcuts are rejected with alternate modifier order, casing, or al
 test('press_key normalizes cmd and command only in modifier positions', () => {
   assert.equal(parseToolArgs('press_key', { ...target, key: 'cmd+a' }).key, 'super+a');
   assert.equal(parseToolArgs('press_key', { ...target, key: 'command+shift+a' }).key, 'super+shift+a');
-  for (const key of ['cmd+super+a', 'shift+cmd', 'shift+command']) {
+  for (const key of ['cmd+super+a', 'cmd+command+a', 'cmd+cmd+a', 'shift+cmd', 'shift+command']) {
     assert.throws(() => parseToolArgs('press_key', { ...target, key }), { code: 'INVALID_PARAMS' });
   }
 });
