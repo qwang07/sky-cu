@@ -9,7 +9,7 @@ import CoreGraphics
 
 let trusted = AXIsProcessTrusted()
 let hosts = NSWorkspace.shared.runningApplications.filter {
-    ["com.openai.codex", "com.openai.chat"].contains($0.bundleIdentifier ?? "")
+    !$0.isTerminated && ["com.openai.codex", "com.openai.chat"].contains($0.bundleIdentifier ?? "")
 }
 var result: [String: Any] = ["axTrusted": trusted, "hostRunning": !hosts.isEmpty]
 if let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] {
@@ -85,8 +85,9 @@ export async function observeSkyResiduals({
     }
     const base = { ...unknown, softwareCursorCount };
     if (softwareCursorCount > 0) return { ...base, observation: 'residual_detected', reason: 'software_cursor_visible' };
-    if (data.hostRunning === false) return { ...base, observation: 'clean', reason: 'menu_host_not_running' };
     if (menu.axTrusted !== true) return { ...base, reason: 'accessibility_unavailable' };
+    // An absent host only removes the menu signal; the service may still hold residual state.
+    if (menu.hostRunning === false) return { ...base, reason: 'menu_host_not_running' };
     if (menu.menuAccessible !== true) return { ...base, reason: 'menu_unavailable' };
     if (menu.stopVisible === true || menu.stopItems?.length) {
       return { ...base, observation: 'residual_detected', reason: 'stop_item_visible' };
