@@ -28,10 +28,10 @@ const invalid = {
   click: [
     { y: undefined }, { x: undefined }, { element_index: 0, snapshot_id: 'snapshot' },
     { element_index: -1, snapshot_id: 'snapshot' }, { button: 'other' }, { clicks: 4 },
-    { modifier: 'super+shift' }, { x: Infinity },
+    { modifier: 'super+shift' }, { modifier: 'cmd' }, { modifier: 'command' }, { x: Infinity },
   ],
   type_text: [{ text: '' }, { text: 'a'.repeat(4001) }, { element_index: -1 }, { verify: 'true' }],
-  press_key: [{ key: 'super++a' }, { key: 'shift+shift+a' }, { key: 'cmd+a' }, { key: 'f25' }, { key: ' super+a' }],
+  press_key: [{ key: 'super++a' }, { key: 'shift+shift+a' }, { key: 'f25' }, { key: ' super+a' }],
   scroll: [{ direction: 'diagonal' }, { pages: 0 }, { pages: 20.01 }, { element_index: 0 }],
   batch: [{ steps: [] }, { steps: [{ action: 'batch' }] }, { requiredTools: ['inspect_app'] }],
   wait_for: [
@@ -105,15 +105,23 @@ test('click and scroll allow only complete, mutually exclusive locators', () => 
   }
 });
 
-test('system shortcuts are rejected even with alternate modifier order or casing', () => {
+test('system shortcuts are rejected with alternate modifier order, casing, or aliases', () => {
   const addedShortcuts = ['alt+super+q', 'alt+CTRL+super+Q', 'shift+ctrl+super+q',
-    'shift+super+3', 'super+shift+4', 'SHIFT+SUPER+5'];
+    'shift+super+3', 'super+shift+4', 'SHIFT+SUPER+5', 'cmd+q', 'CMD+Shift+3'];
   for (const key of [...FORBIDDEN_SHORTCUTS, ...addedShortcuts, 'ALT+Super+Esc', 'shift+super+q', 'super+ctrl+q']) {
     assert.throws(() => parseToolArgs('press_key', { ...target, key }), { code: 'FORBIDDEN_SHORTCUT' });
   }
   assert.equal(parseToolArgs('press_key', valid.press_key).key, 'super+shift+a');
   assert.equal(parseToolArgs('press_key', { ...target, key: 'Return' }).key, 'enter');
   assert.equal(parseToolArgs('press_key', { ...target, key: 'f12' }).key, 'f12');
+});
+
+test('press_key normalizes cmd and command only in modifier positions', () => {
+  assert.equal(parseToolArgs('press_key', { ...target, key: 'cmd+a' }).key, 'super+a');
+  assert.equal(parseToolArgs('press_key', { ...target, key: 'command+shift+a' }).key, 'super+shift+a');
+  for (const key of ['cmd+super+a', 'shift+cmd', 'shift+command']) {
+    assert.throws(() => parseToolArgs('press_key', { ...target, key }), { code: 'INVALID_PARAMS' });
+  }
 });
 
 test('daemon validates the tool and admin channels independently', () => {
@@ -209,6 +217,7 @@ test('batch analysis shares exact bounds, ordered permissions and write count wi
     isWrite: true, usesElementIndex: true, hasScreenshot: true, stepCount: 8, nativeOperationCount: 9, totalSleepMs: 5000 });
   assert.equal(analyzeBatch(parse(inspect, sleep(10))).isWrite, false);
   assert.equal(analyzeBatch(parse(text('\t'.repeat(64)))).nativeOperationCount, 64);
+  assert.equal(parse({ action: 'press_key', key: 'cmd+a' }).steps[0].key, 'super+a');
   const limit = Array(4).fill(text('x'.repeat(4000)));
   parse(...limit);
   parse(inspect, ...Array(19).fill(sleep(10)));

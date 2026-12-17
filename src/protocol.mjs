@@ -12,6 +12,7 @@ export const ClientMetadataSchema = z.object({
 }).strict();
 
 const modifierOrder = ['ctrl', 'super', 'alt', 'shift'];
+const modifierAliases = new Map([['cmd', 'super'], ['command', 'super']]);
 const namedKeys = new Set([
   'backspace', 'delete', 'down', 'end', 'enter', 'escape', 'home', 'insert',
   'left', 'pagedown', 'pageup', 'right', 'space', 'tab', 'up',
@@ -34,10 +35,11 @@ export const KeySpecSchema = z.string().min(1).max(64).transform((value, ctx) =>
   const tokens = value.toLowerCase().split('+');
   const last = tokens.pop();
   const key = keyAliases.get(last) ?? last;
-  const modifiers = new Set(tokens);
+  const normalizedModifiers = tokens.map((modifier) => modifierAliases.get(modifier) ?? modifier);
+  const modifiers = new Set(normalizedModifiers);
   const canonical = [...modifierOrder.filter((modifier) => modifiers.has(modifier)), key].join('+');
 
-  if (modifiers.size !== tokens.length || tokens.some((modifier) => !modifierOrder.includes(modifier))) {
+  if (modifiers.size !== normalizedModifiers.length || normalizedModifiers.some((modifier) => !modifierOrder.includes(modifier))) {
     ctx.addIssue({ code: 'custom', message: 'Invalid key modifiers' });
     return z.NEVER;
   }
