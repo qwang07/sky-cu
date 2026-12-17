@@ -16,6 +16,7 @@
 - 用 `ctrl`、`super`（别名 `cmd`、`command`）、`alt` 或 `shift` 作为 `press_key` 的修饰键，例如 `super+n`。
 - 守护进程在所有会话间串行执行 Sky 操作。用 `inspect_app` 取得 `snapshotId`。按元素索引操作时，将当前快照 ID 填入 `snapshot_id`。
 - `release` 只释放当前连接的会话。结果分别报告协议是否结束、进程是否退出与桌面观测状态。桌面观测有三态，分别是 `clean`、`residual_detected` 和 `unknown`。
+  无可见软件光标且 Computer Use 菜单的宿主应用未运行时，桌面观测返回 `clean`，原因为 `menu_host_not_running`。
 - `screenshot` 单独检查截图权限。`sky-cu` 在内存中返回原生 MCP 图像。底层 Sky 截图实现曾在系统临时目录写入 JPEG。 [运行时实测记录](docs/spikes/001-runtime-facts.md)
 - `sky-cu` 的 Sky 执行路径不调用 Codex 模型。底层 Codex app-server 启动时曾执行 `git ls-remote https://github.com/openai/plugins.git HEAD`。 [运行时实测记录](docs/spikes/001-runtime-facts.md)
 

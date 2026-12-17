@@ -370,6 +370,27 @@ test('read-only observation requires visible alpha and trustworthy menu access',
   assert.equal((await observe({ ...trusted, stopItems: ['private'] })).observation, 'residual_detected');
 });
 
+test('observation is clean when the menu host is absent and no software cursor is visible', async () => {
+  const observe = (data) => observeSkyResiduals({
+    platform: 'darwin', execFileImpl: async () => ({ stdout: JSON.stringify(data) }),
+  });
+  const baseline = { axTrusted: true, menuAccessible: false, stopVisible: false, softwareCursorCount: 0 };
+  const hostAbsent = { ...baseline, hostRunning: false };
+  const expectedClean = {
+    observation: 'clean', ownershipVerified: false, reason: 'menu_host_not_running', softwareCursorCount: 0,
+  };
+  assert.deepEqual(await observe(hostAbsent), expectedClean);
+  assert.deepEqual(await observe({ ...hostAbsent, axTrusted: false }), expectedClean);
+  assert.deepEqual(await observe({ ...hostAbsent, softwareCursorCount: 1 }), {
+    observation: 'residual_detected', ownershipVerified: false, reason: 'software_cursor_visible', softwareCursorCount: 1,
+  });
+  const expectedUnknown = {
+    observation: 'unknown', ownershipVerified: false, reason: 'menu_unavailable', softwareCursorCount: 0,
+  };
+  assert.deepEqual(await observe(baseline), expectedUnknown);
+  assert.deepEqual(await observe({ ...baseline, hostRunning: 'false' }), expectedUnknown);
+});
+
 test('Swift observation allows 8000ms for cold startup and accepts a custom timeout', async () => {
   const timeouts = [];
   const execFileImpl = async (_file, _args, options) => {

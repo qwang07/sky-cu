@@ -8,7 +8,10 @@ import ApplicationServices
 import CoreGraphics
 
 let trusted = AXIsProcessTrusted()
-var result: [String: Any] = ["axTrusted": trusted]
+let hosts = NSWorkspace.shared.runningApplications.filter {
+    ["com.openai.codex", "com.openai.chat"].contains($0.bundleIdentifier ?? "")
+}
+var result: [String: Any] = ["axTrusted": trusted, "hostRunning": !hosts.isEmpty]
 if let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] {
     result["softwareCursorCount"] = windows.filter { window in
         let owner = window[kCGWindowOwnerName as String] as? String ?? ""
@@ -36,7 +39,7 @@ func children(_ element: AXUIElement) -> [AXUIElement]? {
 var accessible = false
 var stopVisible = false
 if trusted {
-    for app in NSWorkspace.shared.runningApplications where ["com.openai.codex", "com.openai.chat"].contains(app.bundleIdentifier ?? "") {
+    for app in hosts {
         let element = AXUIElementCreateApplication(app.processIdentifier)
         guard let extras = attr(element, "AXExtrasMenuBar"), CFGetTypeID(extras) == AXUIElementGetTypeID(),
               let bars = children(extras as! AXUIElement) else { continue }
@@ -82,6 +85,7 @@ export async function observeSkyResiduals({
     }
     const base = { ...unknown, softwareCursorCount };
     if (softwareCursorCount > 0) return { ...base, observation: 'residual_detected', reason: 'software_cursor_visible' };
+    if (data.hostRunning === false) return { ...base, observation: 'clean', reason: 'menu_host_not_running' };
     if (menu.axTrusted !== true) return { ...base, reason: 'accessibility_unavailable' };
     if (menu.menuAccessible !== true) return { ...base, reason: 'menu_unavailable' };
     if (menu.stopVisible === true || menu.stopItems?.length) {
