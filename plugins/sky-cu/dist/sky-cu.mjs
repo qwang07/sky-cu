@@ -7268,7 +7268,7 @@ import { parseArgs } from "node:util";
 // package.json
 var package_default = {
   name: "sky-cu",
-  version: "0.2.2",
+  version: "0.2.3",
   license: "MIT",
   description: "Local-first macOS Codex Sky Computer Use bridge with strict policy intersection and MCP server.",
   type: "module",
@@ -27188,6 +27188,7 @@ var ClientMetadataSchema = external_exports.object({
   clientPid: ClientPidSchema.optional()
 }).strict();
 var modifierOrder = ["ctrl", "super", "alt", "shift"];
+var modifierAliases = /* @__PURE__ */ new Map([["cmd", "super"], ["command", "super"]]);
 var namedKeys = /* @__PURE__ */ new Set([
   "backspace",
   "delete",
@@ -27244,9 +27245,10 @@ var KeySpecSchema = external_exports.string().min(1).max(64).transform((value, c
   const tokens = value.toLowerCase().split("+");
   const last = tokens.pop();
   const key = keyAliases.get(last) ?? last;
-  const modifiers = new Set(tokens);
+  const normalizedModifiers = tokens.map((modifier) => modifierAliases.get(modifier) ?? modifier);
+  const modifiers = new Set(normalizedModifiers);
   const canonical = [...modifierOrder.filter((modifier) => modifiers.has(modifier)), key].join("+");
-  if (modifiers.size !== tokens.length || tokens.some((modifier) => !modifierOrder.includes(modifier))) {
+  if (modifiers.size !== normalizedModifiers.length || normalizedModifiers.some((modifier) => !modifierOrder.includes(modifier))) {
     ctx.addIssue({ code: "custom", message: "Invalid key modifiers" });
     return external_exports.NEVER;
   }
@@ -27443,11 +27445,17 @@ var ERROR_CLASSIFICATIONS = Object.freeze(Object.fromEntries([
 ].map(([code, retryable = false, clearsQueue = false]) => [code, Object.freeze({ retryable, clearsQueue })])));
 var ErrorCodeSchema = external_exports.enum(Object.keys(ERROR_CLASSIFICATIONS));
 var SkyCuError = class extends Error {
-  constructor(code, message = code) {
+  constructor(code, message = code, nativeError) {
     super(message);
     this.name = "SkyCuError";
     this.code = ErrorCodeSchema.parse(code);
     Object.assign(this, ERROR_CLASSIFICATIONS[code]);
+    if (nativeError !== void 0) {
+      const parsed = ShortIdentifierSchema.safeParse(nativeError);
+      if (parsed.success) {
+        Object.defineProperty(this, "nativeError", { value: parsed.data, enumerable: false });
+      }
+    }
   }
 };
 function parseRequest(schema, value) {
@@ -27896,6 +27904,7 @@ var auditFields = {
   decision: ShortIdentifierSchema,
   reason: ShortIdentifierSchema,
   errorCode: ErrorCodeSchema,
+  nativeError: ShortIdentifierSchema,
   durationMs: external_exports.number().nonnegative()
 };
 function pickFields(entry2, fields) {
@@ -28276,12 +28285,22 @@ function classifyToolError(error62) {
     error62?.error?.message,
     ...texts
   ].filter((value) => typeof value === "string").join(" ");
-  if (/user_?stopped_?session|user_?intervened|explicitly stopped by the user|user_interrupted/i.test(marker)) {
-    return new SkyCuError("USER_INTERRUPTED");
+  const nativeCode = [error62?.code, error62?.data?.code, error62?.error?.code].find((value) => Number.isFinite(value) || typeof value === "string" && /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/.test(value));
+  let nativeError = typeof nativeCode === "number" ? `rpc${nativeCode}` : nativeCode;
+  if (nativeError === void 0) {
+    const messages = [error62?.message, error62?.error?.message, ...texts].filter((value) => typeof value === "string");
+    const nativeClass = /^(SkyComputerUseError|SkyComputerUseTransportError|TypeError|RangeError|SyntaxError|ReferenceError|AbortError|Error)(?=:| \[)/m;
+    nativeError = messages.join("\n").match(nativeClass)?.[1];
   }
-  if (/timed out|timeout/i.test(marker)) return new SkyCuError("TIMEOUT");
-  if (/was not approved/i.test(marker)) return new SkyCuError("APPROVAL_REQUIRED");
-  return new SkyCuError("INTERNAL_ERROR");
+  let code = "INTERNAL_ERROR";
+  if (/user_?stopped_?session|user_?intervened|explicitly stopped by the user|user_interrupted/i.test(marker)) {
+    code = "USER_INTERRUPTED";
+  } else if (/timed out|timeout/i.test(marker)) {
+    code = "TIMEOUT";
+  } else if (/was not approved/i.test(marker)) {
+    code = "APPROVAL_REQUIRED";
+  }
+  return new SkyCuError(code, void 0, nativeError);
 }
 var CodexAppServerClient = class extends EventEmitter {
   #options;
@@ -28555,7 +28574,10 @@ import ApplicationServices
 import CoreGraphics
 
 let trusted = AXIsProcessTrusted()
-var result: [String: Any] = ["axTrusted": trusted]
+let hosts = NSWorkspace.shared.runningApplications.filter {
+    !$0.isTerminated && ["com.openai.codex", "com.openai.chat"].contains($0.bundleIdentifier ?? "")
+}
+var result: [String: Any] = ["axTrusted": trusted, "hostRunning": !hosts.isEmpty]
 if let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] {
     result["softwareCursorCount"] = windows.filter { window in
         let owner = window[kCGWindowOwnerName as String] as? String ?? ""
@@ -28583,7 +28605,7 @@ func children(_ element: AXUIElement) -> [AXUIElement]? {
 var accessible = false
 var stopVisible = false
 if trusted {
-    for app in NSWorkspace.shared.runningApplications where ["com.openai.codex", "com.openai.chat"].contains(app.bundleIdentifier ?? "") {
+    for app in hosts {
         let element = AXUIElementCreateApplication(app.processIdentifier)
         guard let extras = attr(element, "AXExtrasMenuBar"), CFGetTypeID(extras) == AXUIElementGetTypeID(),
               let bars = children(extras as! AXUIElement) else { continue }
@@ -28632,6 +28654,7 @@ async function observeSkyResiduals({
     const base = { ...unknown2, softwareCursorCount };
     if (softwareCursorCount > 0) return { ...base, observation: "residual_detected", reason: "software_cursor_visible" };
     if (menu.axTrusted !== true) return { ...base, reason: "accessibility_unavailable" };
+    if (menu.hostRunning === false) return { ...base, reason: "menu_host_not_running" };
     if (menu.menuAccessible !== true) return { ...base, reason: "menu_unavailable" };
     if (menu.stopVisible === true || menu.stopItems?.length) {
       return { ...base, observation: "residual_detected", reason: "stop_item_visible" };
@@ -28722,8 +28745,10 @@ function currentPolicy() {
 function checkResult(result, blocked) {
   const error62 = result?.isError || result?.error ? classifyToolError(result) : null;
   if (error62 && error62.code !== "INTERNAL_ERROR") throw error62;
-  if (blocked) throw new SkyCuError("APPROVAL_REQUIRED");
-  if (error62 || result?.isError !== false || !Array.isArray(result.content)) throw new SkyCuError("INTERNAL_ERROR");
+  if (blocked) throw new SkyCuError("APPROVAL_REQUIRED", void 0, error62?.nativeError);
+  if (error62 || result?.isError !== false || !Array.isArray(result.content)) {
+    throw new SkyCuError("INTERNAL_ERROR", void 0, error62?.nativeError);
+  }
 }
 var SessionRuntime = class {
   #state = "NEW";
@@ -28944,9 +28969,14 @@ var SessionRuntime = class {
       const uncertain = batch2 && isWrite && dispatched && !interrupted && !zeroWrites;
       const drain = dispatched && (uncertain || this.#client.dirty || !zeroWrites && error62.code !== "APPROVAL_REQUIRED");
       if (uncertain || drain && isWrite && ["TIMEOUT", "INTERNAL_ERROR"].includes(error62.code)) {
-        error62 = new SkyCuError("OUTCOME_UNKNOWN");
+        error62 = new SkyCuError("OUTCOME_UNKNOWN", void 0, error62.nativeError);
       }
-      this.#record("execution_failed", { ...fields, errorCode: error62.code, durationMs: performance.now() - started });
+      this.#record("execution_failed", {
+        ...fields,
+        errorCode: error62.code,
+        nativeError: error62.nativeError,
+        durationMs: performance.now() - started
+      });
       if (drain) {
         if (this.#state === "EXECUTING") this.#transition("DRAINING");
         if (interrupted) {
@@ -33286,7 +33316,7 @@ var descriptions = {
   screenshot: "Return an image in memory. Screenshot permission is checked independently. Sky may use a temporary JPEG.",
   click: "Click in an interactive app. An element_index requires its current snapshot_id.",
   type_text: "Type text in an interactive app. An element_index requires its current snapshot_id.",
-  press_key: "Press keys in an interactive app. System shortcuts are blocked.",
+  press_key: "Press keys in an interactive app. Use ctrl, super (aliases cmd and command), alt, or shift, as in super+f. System shortcuts are blocked.",
   scroll: "Scroll in an interactive app. An element_index requires its current snapshot_id.",
   batch: "Run 1\u201320 steps in one app without rollback. Reuse snapshot_id only for static controls. No element_index after verify:true, scroll, inspect_app or screenshot. End with inspect_app for a new snapshot. A screenshot returns a native MCP image block.",
   wait_for: "Wait for text or an accessibility element in an allowed, running app.",

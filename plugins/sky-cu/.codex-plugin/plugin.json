@@ -1,6 +1,6 @@
 {
   "name": "sky-cu",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Local-first macOS Codex Sky Computer Use bridge over MCP — fail-closed per-app policy intersection, 11 structured tools (including restricted batch), in-memory native screenshots, ownership-verified release cleanup, and redacted audit logging.",
   "author": {
     "name": "qwang07",
@@ -30,7 +30,7 @@
         "--",
         "qwang07",
         "sky-cu",
-        "0.2.2",
+        "0.2.3",
         "mcp"
       ],
       "env_vars": [

@@ -17,6 +17,7 @@ description: Operate macOS desktop apps safely through the local sky-cu MCP brid
    - Pass that `snapshot_id` whenever an action targets `element_index`.
 3. **Prefer `batch` for multi-step sequences in one app**:
    - Combine 2–20 sequential steps (`click`, `type_text`, `press_key`, `scroll`, `sleep`, plus at most one `inspect_app` and one `screenshot`) into a single `batch` call to minimize round trips.
+   - Use `ctrl`, `super` (aliases `cmd` and `command`), `alt`, or `shift` as `press_key` modifiers, as in `super+f`.
    - Reuse `snapshot_id` across multiple `element_index` clicks only on static controls (e.g. calculator keypad, static form fields). Split into a new `inspect_app` when dialogs, tabs, or dynamic lists change.
    - Never place `element_index` after `verify: true`, `scroll`, `inspect_app`, or `screenshot`.
    - End with `inspect_app` if you want `batch` to issue a new `snapshotId`.
