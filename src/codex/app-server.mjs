@@ -95,9 +95,15 @@ export function classifyToolError(error) {
   const texts = Array.isArray(error?.content) ? error.content.map((block) => block?.text) : [];
   const marker = [error?.code, error?.message, error?.data?.code, error?.error?.code, error?.error?.message,
     ...texts].filter((value) => typeof value === 'string').join(' ');
-  const errorClass = marker.match(/\b([A-Z][A-Za-z0-9]*(?:Error|Exception))\b/);
-  const errorCode = errorClass ? null : marker.match(/(?:\bcode\b|"code")\s*:\s*(?:"([^"]*)"|([^\s"]+))/);
-  const nativeError = errorClass?.[1] ?? errorCode?.[1] ?? errorCode?.[2];
+  const nativeCode = [error?.code, error?.data?.code, error?.error?.code].find((value) => (
+    Number.isFinite(value) || (typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/.test(value))
+  ));
+  let nativeError = typeof nativeCode === 'number' ? `rpc${nativeCode}` : nativeCode;
+  if (nativeError === undefined) {
+    const messages = [error?.message, error?.error?.message, ...texts].filter((value) => typeof value === 'string');
+    const nativeClass = /^(SkyComputerUseError|SkyComputerUseTransportError|TypeError|RangeError|SyntaxError|ReferenceError|AbortError|Error)(?=:| \[)/m;
+    nativeError = messages.join('\n').match(nativeClass)?.[1];
+  }
   let code = 'INTERNAL_ERROR';
   if (/user_?stopped_?session|user_?intervened|explicitly stopped by the user|user_interrupted/i.test(marker)) {
     code = 'USER_INTERRUPTED';

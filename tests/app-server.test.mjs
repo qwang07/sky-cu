@@ -7,22 +7,17 @@ import { classifyToolError, CodexAppServerClient, toml } from '../src/codex/app-
 import { validateCuaTools } from '../src/codex/compat.mjs';
 import { fakeClient } from './helpers/runtime-fixture.mjs';
 
-test('tool error classification keeps only the first native class or a validated code', () => {
+test('tool error classification prefers structured codes over allowlisted classes at line start', () => {
   const cases = [
-    [
-      { message: 'code: NATIVE_FAILURE', content: [{ text: 'SkyComputerUseTransportError: private details TypeError' }] },
-      'INTERNAL_ERROR', 'SkyComputerUseTransportError',
-    ],
-    [{ error: { message: 'TypeError: private details; operation timed out' } }, 'TIMEOUT', 'TypeError'],
-    [{ message: 'NativeException: private details' }, 'INTERNAL_ERROR', 'NativeException'],
-    [{ message: 'code: NATIVE_FAILURE private details' }, 'INTERNAL_ERROR', 'NATIVE_FAILURE'],
-    [{ message: '{"code":"native.transport:failed-1","message":"private details"}' }, 'INTERNAL_ERROR',
-      'native.transport:failed-1'],
-    [{ message: 'code: "private details"' }, 'INTERNAL_ERROR'],
-    [{ message: '{"code":"原生错误"}' }, 'INTERNAL_ERROR'],
-    [{ message: 'code: INVALID/CODE' }, 'INTERNAL_ERROR'],
-    [{ message: `code: VALID_CODE ${'A'.repeat(128)}Error` }, 'INTERNAL_ERROR'],
-    [{ message: 'private details' }, 'INTERNAL_ERROR'],
+    [{ code: -32000, data: { code: 'SECONDARY' }, message: 'TypeError: timed out' }, 'TIMEOUT', 'rpc-32000'],
+    [{ code: 'bad code', data: { code: 'native.transport:failed-1' }, error: { code: 'NESTED' } },
+      'INTERNAL_ERROR', 'native.transport:failed-1'],
+    [{ code: '原生错误', data: { code: 'A'.repeat(65) }, error: { code: 'NESTED' } }, 'INTERNAL_ERROR', 'NESTED'],
+    [{ message: 'private details', content: [{ text: 'SkyComputerUseTransportError: failed' }] },
+      'INTERNAL_ERROR', 'SkyComputerUseTransportError'],
+    [{ error: { message: 'private details\nTypeError [ERR_INVALID_ARG_TYPE]: failed' } }, 'INTERNAL_ERROR', 'TypeError'],
+    [{ code: '1INVALID', message: 'Error: failed' }, 'INTERNAL_ERROR', 'Error'],
+    [{ message: 'NativeException: private details' }, 'INTERNAL_ERROR'],
   ];
   for (const [source, code, nativeError] of cases) {
     const error = classifyToolError(source);
@@ -30,8 +25,32 @@ test('tool error classification keeps only the first native class or a validated
     assert.equal(error.message, code);
     assert.equal(error.nativeError, nativeError);
     assert.equal(Object.hasOwn(error, 'nativeError'), nativeError !== undefined);
-    assert.doesNotMatch(JSON.stringify(error), /private details/);
+    assert.doesNotMatch(JSON.stringify(error), /nativeError|private details/);
   }
+});
+
+test('tool error diagnostics ignore codes and class names embedded in user text', () => {
+  for (const message of [
+    'Element not found: AXStaticText "Verification code: 482913"',
+    'could not type {"text":"promo code: hunter2"}',
+    'typing "MyPassw0rdError" failed: SkyComputerUseError',
+    'Could not focus window "AcmeLayoffPlanError.docx": SkyComputerUseTransportError',
+    '{"code":"native.transport:failed-1"}',
+  ]) {
+    assert.equal(Object.hasOwn(classifyToolError({ content: [{ text: message }] }), 'nativeError'), false);
+  }
+});
+
+test('app-server RPC error frames carry a non-enumerable native diagnostic', async (t) => {
+  const { client } = fakeClient(t, 'rpc_error');
+  await client.start();
+  await assert.rejects(client.callTool('js', { code: 'cua.listApps()' }), (error) => {
+    assert.equal(error.code, 'APPROVAL_REQUIRED');
+    assert.equal(error.nativeError, 'rpc-32000');
+    assert.equal(Object.getOwnPropertyDescriptor(error, 'nativeError').enumerable, false);
+    assert.doesNotMatch(JSON.stringify(error), /nativeError|rpc-32000/);
+    return true;
+  });
 });
 
 for (const jsonrpc of [false, true]) {

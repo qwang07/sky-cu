@@ -224,6 +224,8 @@ function runServer(config, mode) {
       case 'crash_mid_call':
         process.exit(1);
         break;
+      case 'rpc_error':
+        return error(id, -32000, 'The native operation was not approved');
       default:
         return error(id, -32603, 'Unknown fake mode');
     }

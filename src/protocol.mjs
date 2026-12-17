@@ -235,7 +235,9 @@ export class SkyCuError extends Error {
     Object.assign(this, ERROR_CLASSIFICATIONS[code]);
     if (nativeError !== undefined) {
       const parsed = ShortIdentifierSchema.safeParse(nativeError);
-      if (parsed.success) this.nativeError = parsed.data;
+      if (parsed.success) {
+        Object.defineProperty(this, 'nativeError', { value: parsed.data, enumerable: false });
+      }
     }
   }
 }

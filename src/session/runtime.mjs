@@ -236,7 +236,7 @@ export class SessionRuntime {
       this.#record('executed', { ...fields, durationMs: performance.now() - started });
       return result;
     } catch (cause) {
-      let error = cause instanceof SkyCuError ? cause : new SkyCuError('INTERNAL_ERROR', undefined, cause?.nativeError);
+      let error = cause instanceof SkyCuError ? cause : new SkyCuError('INTERNAL_ERROR');
       if (batch && dispatched && error.code === 'TIMEOUT' && !this.#client.dirty) {
         this.#client.terminateProcessGroup({ force: true });
       }

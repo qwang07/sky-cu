@@ -429,6 +429,27 @@ const imageStep = { action: 'screenshot' };
 const sleep = (ms) => ({ action: 'sleep', ms });
 const unknown = { code: 'OUTCOME_UNKNOWN', retryable: false };
 
+test('an uncertain batch write records the native diagnostic only in audit', async (t) => {
+  const replies = [];
+  memoryTransport(t, (peer) => {
+    const write = peer.write.bind(peer);
+    t.mock.method(peer, 'write', (line, ...args) => {
+      replies.push(JSON.parse(line));
+      return write(line, ...args);
+    });
+  });
+  const { a, paths } = await fixture(t, { config: { modeByTool: { batch: 'rpc_error' } } });
+  await assert.rejects(a.callTool('batch', batch(tap)), unknown);
+  const [reply] = replies.filter((frame) => frame.error);
+  assert.deepEqual(reply.error, { code: 'OUTCOME_UNKNOWN', message: 'OUTCOME_UNKNOWN' });
+  assert.doesNotMatch(JSON.stringify(reply), /nativeError|rpc-32000/);
+
+  const events = fs.readFileSync(paths.auditLogPath, 'utf8').trim().split('\n').map(JSON.parse);
+  const failure = events.find((entry) => entry.event === 'execution_failed' && entry.tool === 'batch');
+  assert.equal(failure.errorCode, 'OUTCOME_UNKNOWN');
+  assert.equal(failure.nativeError, 'rpc-32000');
+});
+
 for (const cause of ['timeout', 'abort', 'disconnect', 'oversized_frame']) {
   test('B6 batch retires the old process group without late writes on ' + cause, { timeout: 6000 }, async (t) => {
     memoryTransport(t);
