@@ -435,6 +435,24 @@ test('native kernel timeout invalidates generation and never makes a write retry
   }
 });
 
+test('a native write failure keeps its diagnostic in the OUTCOME_UNKNOWN audit event', async (t) => {
+  const { runtime, launches, frames, events } = fixture(t, 'hang_and_late_write');
+  await runtime.start();
+  const work = runtime.execute(write);
+  const response = {
+    id: frames.at(-1).id,
+    result: { isError: true, content: [{ type: 'text', text: 'SkyComputerUseError: private failure details' }] },
+  };
+  launches[0].child.stdout.emit('data', Buffer.from(JSON.stringify(response) + '\n'));
+  await assert.rejects(work, {
+    code: 'OUTCOME_UNKNOWN', message: 'OUTCOME_UNKNOWN', retryable: false, nativeError: 'SkyComputerUseError',
+  });
+  const failure = events.find((event) => event.event === 'execution_failed');
+  assert.equal(failure.errorCode, 'OUTCOME_UNKNOWN');
+  assert.equal(failure.nativeError, 'SkyComputerUseError');
+  assert.doesNotMatch(JSON.stringify(events), /private failure details/);
+});
+
 test('external cancellation drains an in-flight write without replay', async (t) => {
   const { runtime, states, frames } = fixture(t, 'hang_and_late_write');
   await runtime.start();

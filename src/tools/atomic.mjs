@@ -342,9 +342,9 @@ export function createAtomicTools({ snapshots = createSnapshots() } = {}) {
           if (error instanceof SkyCuError && error.zeroWrites === true) throw error;
           const code = error instanceof SkyCuError ? error.code : batch ? 'INTERNAL_ERROR' : 'OUTCOME_UNKNOWN';
           throw new SkyCuError(code, code === 'INVALID_PARAMS' && error.message === 'screenshot_too_large'
-            ? 'screenshot_too_large' : code);
+            ? 'screenshot_too_large' : code, error?.nativeError);
         }
-        throw error instanceof SkyCuError ? error : new SkyCuError('INTERNAL_ERROR');
+        throw error instanceof SkyCuError ? error : new SkyCuError('INTERNAL_ERROR', undefined, error?.nativeError);
       } finally {
         if (hasScreenshot) imageInFlight = false;
         if (runtime.runtimeGeneration !== generation) snapshots.invalidateAll();

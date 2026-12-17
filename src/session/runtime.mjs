@@ -32,8 +32,10 @@ function currentPolicy() {
 function checkResult(result, blocked) {
   const error = result?.isError || result?.error ? classifyToolError(result) : null;
   if (error && error.code !== 'INTERNAL_ERROR') throw error;
-  if (blocked) throw new SkyCuError('APPROVAL_REQUIRED');
-  if (error || result?.isError !== false || !Array.isArray(result.content)) throw new SkyCuError('INTERNAL_ERROR');
+  if (blocked) throw new SkyCuError('APPROVAL_REQUIRED', undefined, error?.nativeError);
+  if (error || result?.isError !== false || !Array.isArray(result.content)) {
+    throw new SkyCuError('INTERNAL_ERROR', undefined, error?.nativeError);
+  }
 }
 
 export class SessionRuntime {
@@ -234,7 +236,7 @@ export class SessionRuntime {
       this.#record('executed', { ...fields, durationMs: performance.now() - started });
       return result;
     } catch (cause) {
-      let error = cause instanceof SkyCuError ? cause : new SkyCuError('INTERNAL_ERROR');
+      let error = cause instanceof SkyCuError ? cause : new SkyCuError('INTERNAL_ERROR', undefined, cause?.nativeError);
       if (batch && dispatched && error.code === 'TIMEOUT' && !this.#client.dirty) {
         this.#client.terminateProcessGroup({ force: true });
       }
@@ -244,9 +246,11 @@ export class SessionRuntime {
       const uncertain = batch && isWrite && dispatched && !interrupted && !zeroWrites;
       const drain = dispatched && (uncertain || this.#client.dirty || (!zeroWrites && error.code !== 'APPROVAL_REQUIRED'));
       if (uncertain || (drain && isWrite && ['TIMEOUT', 'INTERNAL_ERROR'].includes(error.code))) {
-        error = new SkyCuError('OUTCOME_UNKNOWN');
+        error = new SkyCuError('OUTCOME_UNKNOWN', undefined, error.nativeError);
       }
-      this.#record('execution_failed', { ...fields, errorCode: error.code, durationMs: performance.now() - started });
+      this.#record('execution_failed', {
+        ...fields, errorCode: error.code, nativeError: error.nativeError, durationMs: performance.now() - started,
+      });
       if (drain) {
         if (this.#state === 'EXECUTING') this.#transition('DRAINING');
         if (interrupted) {

@@ -95,12 +95,18 @@ export function classifyToolError(error) {
   const texts = Array.isArray(error?.content) ? error.content.map((block) => block?.text) : [];
   const marker = [error?.code, error?.message, error?.data?.code, error?.error?.code, error?.error?.message,
     ...texts].filter((value) => typeof value === 'string').join(' ');
+  const errorClass = marker.match(/\b([A-Z][A-Za-z0-9]*(?:Error|Exception))\b/);
+  const errorCode = errorClass ? null : marker.match(/(?:\bcode\b|"code")\s*:\s*(?:"([^"]*)"|([^\s"]+))/);
+  const nativeError = errorClass?.[1] ?? errorCode?.[1] ?? errorCode?.[2];
+  let code = 'INTERNAL_ERROR';
   if (/user_?stopped_?session|user_?intervened|explicitly stopped by the user|user_interrupted/i.test(marker)) {
-    return new SkyCuError('USER_INTERRUPTED');
+    code = 'USER_INTERRUPTED';
+  } else if (/timed out|timeout/i.test(marker)) {
+    code = 'TIMEOUT';
+  } else if (/was not approved/i.test(marker)) {
+    code = 'APPROVAL_REQUIRED';
   }
-  if (/timed out|timeout/i.test(marker)) return new SkyCuError('TIMEOUT');
-  if (/was not approved/i.test(marker)) return new SkyCuError('APPROVAL_REQUIRED');
-  return new SkyCuError('INTERNAL_ERROR');
+  return new SkyCuError(code, undefined, nativeError);
 }
 
 export class CodexAppServerClient extends EventEmitter {

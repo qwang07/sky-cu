@@ -3,9 +3,36 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import pkg from '../package.json' with { type: 'json' };
-import { CodexAppServerClient, toml } from '../src/codex/app-server.mjs';
+import { classifyToolError, CodexAppServerClient, toml } from '../src/codex/app-server.mjs';
 import { validateCuaTools } from '../src/codex/compat.mjs';
 import { fakeClient } from './helpers/runtime-fixture.mjs';
+
+test('tool error classification keeps only the first native class or a validated code', () => {
+  const cases = [
+    [
+      { message: 'code: NATIVE_FAILURE', content: [{ text: 'SkyComputerUseTransportError: private details TypeError' }] },
+      'INTERNAL_ERROR', 'SkyComputerUseTransportError',
+    ],
+    [{ error: { message: 'TypeError: private details; operation timed out' } }, 'TIMEOUT', 'TypeError'],
+    [{ message: 'NativeException: private details' }, 'INTERNAL_ERROR', 'NativeException'],
+    [{ message: 'code: NATIVE_FAILURE private details' }, 'INTERNAL_ERROR', 'NATIVE_FAILURE'],
+    [{ message: '{"code":"native.transport:failed-1","message":"private details"}' }, 'INTERNAL_ERROR',
+      'native.transport:failed-1'],
+    [{ message: 'code: "private details"' }, 'INTERNAL_ERROR'],
+    [{ message: '{"code":"原生错误"}' }, 'INTERNAL_ERROR'],
+    [{ message: 'code: INVALID/CODE' }, 'INTERNAL_ERROR'],
+    [{ message: `code: VALID_CODE ${'A'.repeat(128)}Error` }, 'INTERNAL_ERROR'],
+    [{ message: 'private details' }, 'INTERNAL_ERROR'],
+  ];
+  for (const [source, code, nativeError] of cases) {
+    const error = classifyToolError(source);
+    assert.equal(error.code, code);
+    assert.equal(error.message, code);
+    assert.equal(error.nativeError, nativeError);
+    assert.equal(Object.hasOwn(error, 'nativeError'), nativeError !== undefined);
+    assert.doesNotMatch(JSON.stringify(error), /private details/);
+  }
+});
 
 for (const jsonrpc of [false, true]) {
   test('handshake, discovery, JS and isolation with jsonrpc=' + jsonrpc, async (t) => {

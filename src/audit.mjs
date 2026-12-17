@@ -20,6 +20,7 @@ const auditFields = {
   decision: ShortIdentifierSchema,
   reason: ShortIdentifierSchema,
   errorCode: ErrorCodeSchema,
+  nativeError: ShortIdentifierSchema,
   durationMs: z.number().nonnegative(),
 };
 

@@ -228,11 +228,15 @@ export const ERROR_CLASSIFICATIONS = Object.freeze(Object.fromEntries([
 export const ErrorCodeSchema = z.enum(Object.keys(ERROR_CLASSIFICATIONS));
 
 export class SkyCuError extends Error {
-  constructor(code, message = code) {
+  constructor(code, message = code, nativeError) {
     super(message);
     this.name = 'SkyCuError';
     this.code = ErrorCodeSchema.parse(code);
     Object.assign(this, ERROR_CLASSIFICATIONS[code]);
+    if (nativeError !== undefined) {
+      const parsed = ShortIdentifierSchema.safeParse(nativeError);
+      if (parsed.success) this.nativeError = parsed.data;
+    }
   }
 }
 

@@ -23,7 +23,8 @@ test('audit JSONL contains only allowed metadata, including within a release sum
   const allowed = {
     ts: '2026-12-15T00:00:00.000Z', event: 'tool_finished', sessionId: 'session-a', clientName: 'Local Client',
     clientPid: 123, appId: 'com.apple.calculator', tool: 'release', policyVersion: 2, decision: 'allowed',
-    reason: 'session_released', errorCode: 'OUTCOME_UNKNOWN', durationMs: 2.5, releaseSummary,
+    reason: 'session_released', errorCode: 'OUTCOME_UNKNOWN', nativeError: 'SkyComputerUseError',
+    durationMs: 2.5, releaseSummary,
   };
   const discarded = Object.fromEntries(['text', 'axTree', 'screenshot', 'rawError', 'stderr', 'prompt', 'windowTitle']
     .map((key) => [key, `private-${key}`]));
@@ -58,13 +59,13 @@ test('audit write failure marks degradation and only release and status remain a
 test('audit drops invalid identifiers and replaces forged timestamps before writing', (t) => {
   const auditLogPath = path.join(fixture(t), 'audit.jsonl');
   const audit = createAuditLog(auditLogPath);
-  const invalidIdentifiers = ['password secret', 'token\nsecret', 'private-secret\n', '', 'a'.repeat(129)];
+  const invalidIdentifiers = ['password secret', '原生错误', 'token\nsecret', 'private-secret\n', '', 'a'.repeat(129)];
   const invalidTimestamps = [
     'private timestamp', '2026-12-15T00:00:00Z\n', '2026-12-15T00:00:00+00:00',
     '2026-12-15T00:00Z', '2026-12-15T00:00:00.1234567Z', '2026-02-30T00:00:00Z',
   ];
   for (const value of invalidIdentifiers) {
-    assert.deepEqual(audit.record({ event: value, decision: value, reason: value, sessionId: value,
+    assert.deepEqual(audit.record({ event: value, decision: value, reason: value, sessionId: value, nativeError: value,
       releaseSummary: { protocolEnded: true, reason: value } }), { ok: true });
   }
   for (const ts of invalidTimestamps) assert.deepEqual(audit.record({ ts }), { ok: true });
